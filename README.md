@@ -2,7 +2,7 @@
 
 Backend REST API untuk sistem **E-Absensi** sekolah. Dibangun dengan **Go + Gin + GORM + PostgreSQL**.
 
-**Epic 1 — Authentication & Account** tersedia (registrasi, login, sesi/JWT, OTP, ganti/reset password, Google Sign-In + registrasi siswa via Google, otorisasi role, rate limit). **Epic 2 — User & Role Management** selesai, meliputi fondasi RBAC (permission middleware, daftar role, matriks hak akses) dan CRUD user/role Fase 3. **Epic 3 — Master Data Management** selesai (Tahun Ajaran, Mata Pelajaran, Kelas, Data Guru, Data Siswa). **Epic 4 — Schedule Management** selesai (Download Template Excel, Preview & Confirm Import Jadwal, Lihat Jadwal dengan scoping per role, Ubah Jadwal, Konversi Kegiatan Sekolah, Hapus Jadwal).
+**Epic 1 — Authentication & Account** tersedia (registrasi, login, sesi/JWT, OTP, ganti/reset password, Google Sign-In + registrasi siswa via Google, otorisasi role, rate limit). **Epic 2 — User & Role Management** selesai, meliputi fondasi RBAC (permission middleware, daftar role, matriks hak akses) dan CRUD user/role Fase 3. **Epic 3 — Master Data Management** selesai (Tahun Ajaran, Mata Pelajaran, Kelas, Data Guru, Data Siswa). **Epic 4 — Schedule Management** selesai (Download Template Excel, Preview & Confirm Import Jadwal, Lihat Jadwal dengan scoping per role, Ubah Jadwal, Konversi Kegiatan Sekolah, Hapus Jadwal). **Epic 5 — Student Attendance** selesai (Ceklis Absensi Guru, Fallback Wali Kelas, Edit Status Absensi, Lihat/Rekap/Export Excel, Pengajuan & Verifikasi Izin/Sakit, Upload Surat Pulang Tatib & Dispensasi, Widget Izin Kelas Hari Ini, serta Akumulasi Alpha & Peringatan Dini 3/5/9 Hari). **Epic 6 — Teacher Attendance & QR** selesai (Generate QR & Kode Cadangan 6 Karakter TTL 30 Detik, Konfirmasi Kehadiran & Deteksi Guru Pengganti, Background Auto-Absent, Rekap/Keterangan/Koreksi Status, dan Export Excel).
 
 > Dokumen ini ditujukan terutama untuk **tim frontend (Mobile, Web, Desktop)**. Berisi cara menjalankan server, konfigurasi, skenario uji, dan catatan integrasi. Untuk **kontrak API lengkap** (endpoint, kode error, role), lihat **[ENDPOINTS.md](ENDPOINTS.md)**.
 
@@ -20,6 +20,8 @@ Backend REST API untuk sistem **E-Absensi** sekolah. Dibangun dengan **Go + Gin 
   - [Epic 2 — User & Role Management](#epic-2--user--role-management)
   - [Epic 3 — Master Data Management](#epic-3--master-data-management)
   - [Epic 4 — Schedule Management](#epic-4--schedule-management)
+  - [Epic 5 — Student Attendance](#epic-5--student-attendance)
+  - [Epic 6 — Teacher Attendance & QR](#epic-6--teacher-attendance--qr)
 - [Skenario Uji Manual](#skenario-uji-manual)
 - [Catatan untuk Tim Frontend](#catatan-untuk-tim-frontend)
 - [Konfigurasi CORS](#konfigurasi-cors)
@@ -49,15 +51,15 @@ Arsitektur: **Controller → Service → Repository** (routing tipis, logika di 
 e-absensi-backend/
 ├── main.go                 # Entrypoint: load .env, connect DB, jalankan server
 ├── config/                 # Konfigurasi app + koneksi database
-├── models/                 # Model GORM (users, roles, permissions, user_roles, role_permissions, otp_codes, sessions)
-├── repositories/           # Query database (termasuk permission matrix)
-├── services/               # Logika bisnis (auth, otp, password, user CRUD)
-├── controllers/            # Handler HTTP (auth, OTP, RBAC, user admin)
-├── middlewares/            # AuthRequired, RequireRoles, RequirePermission, RateLimit, ErrorHandler
-├── routes/                 # Registrasi seluruh route
-├── dto/                    # Request/Response DTO
-├── utils/                  # JWT, password, OTP, mailer, response envelope, error
-├── database/               # (repo terpisah) Skrip SQL migrasi - clone dari Akyrr/absensi
+├── models/                 # Model GORM (Epic 1-6: users, roles, permissions, master data, schedules, attendances, leave, alpha)
+├── repositories/           # Query database (Epic 1-6 termasuk agregasi rekap & alpha tracking)
+├── services/               # Logika bisnis (Epic 1-6 termasuk in-memory QR TTL 30s & auto-absent worker)
+├── controllers/            # Handler HTTP (Epic 1-6 termasuk upload bukti foto/PDF & export .xlsx)
+├── middlewares/            # AuthRequired, RequireRoles, RequirePermission, RequireAnyPermission, RateLimit, ErrorHandler
+├── routes/                 # Registrasi seluruh route API (/api/v1)
+├── dto/                    # Request/Response DTO (Epic 1-6)
+├── utils/                  # JWT, password, OTP, mailer, XLSX builder/reader, response envelope, error
+├── scripts/                # Script helper (gen-secrets, test-api.ps1 smoke test)
 └── .env                    # Kredensial (JANGAN di-commit)
 ```
 
@@ -96,6 +98,30 @@ psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\005_otp_length_comment.sq
 
 # Epic 2 (wajib untuk endpoint role/permission)
 psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\004_epic2_user_role_management.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\006_epic2_user_crud.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\007_activity_logs.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\008_protect_last_admin.sql
+
+# Epic 3 & Epic 4 (Master Data & Jadwal)
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\009_activity_logs_target.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\010_academic_years.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\011_subjects.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\012_classes.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\013_teachers.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\014_students.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\015_schedules.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\016_permissions_epic3_epic4.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\017_fix_student_name_sync.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\018_schedule_activity_preserve_subject.sql
+
+# Epic 5 & Epic 6 (Absensi Siswa, Izin/Sakit, Alpha Tracking, & Kehadiran Guru/QR)
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\019_teacher_attendances.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\020_student_attendances.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\021_leave_requests.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\022_permission_letters.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\023_alpha_tracking.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\024_permissions_epic5_epic6.sql
+psql -U <user> -h 127.0.0.1 -d absensi -f database\sql\025_teacher_attendance_correction.sql
 ```
 
 > `005` hanya menyinkronkan komentar tabel OTP, tidak mengubah struktur.
@@ -144,6 +170,12 @@ curl http://localhost:8080/api/status
 
 ```bash
 go test ./...
+```
+
+Untuk menjalankan **Automated API Smoke Test (EPIC 1 s.d. EPIC 6)** saat server sedang berjalan (`go run .`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\test-api.ps1
 ```
 
 ---
@@ -320,6 +352,61 @@ Tersedia di prefix **`/api/v1/schedules`** (jadwal berbasis tanggal spesifik `YY
   - _Revert_: Mengembalikan `type = "pelajaran"` dan mengosongkan `activity_name` (menolak `409 SCHEDULE_IN_USE` bila sudah memiliki data absensi kegiatan).
 - **F4.5 Hapus Jadwal (`DELETE /schedules/{id}`)**: Khusus Admin (`schedule.delete`, Waka Kurikulum `403`). Menolak `409 SCHEDULE_IN_USE` bila jadwal sudah dipakai absensi/jurnal/kegiatan.
 
+### Epic 5 — Student Attendance
+
+Tersedia di prefix **`/api/v1`** (`/schedules/{id}/attendance-form`, `/schedules/{id}/attendances`, `/attendances`, `/leave-requests`, `/permission-letters`):
+
+- **F5.1 Input Absensi Siswa via Ceklis (`Guru Mapel`)**:
+  - `GET /schedules/{id}/attendance-form` & `POST /schedules/{id}/attendances` (`attendance.input`).
+  - **Gerbang Kehadiran Guru (Epic 6 → Epic 5):** Form ceklis absensi siswa hanya terbuka setelah guru mengonfirmasi kehadirannya (`F6.2`) pada jadwal tersebut (`status` = `hadir` atau `guru_pengganti`). Jika belum konfirmasi, server menolak dengan `403 ATTENDANCE_FORM_NOT_AVAILABLE`.
+  - Seluruh siswa kelas otomatis ditampilkan dengan default `hadir`, sedangkan siswa yang memiliki pengajuan izin/sakit berstatus `disetujui` pada hari tersebut otomatis ter-_pre-fill_ (`izin`/`sakit`) dan terkunci (`is_locked_by_leave_request: true`, `source = "auto_from_leave_request"`).
+  - Submit ceklis mencatat `source = "ceklis_guru"`, menolak duplikasi submit (`409 ATTENDANCE_ALREADY_RECORDED`), dan langsung memicu perhitungan ulang Alpha harian (`F5.10`) dalam 1 transaksi DB.
+- **F5.2 Input Absensi Fallback (`Wali Kelas`)**:
+  - Menggunakan endpoint `GET /schedules/{id}/attendance-form` & `POST /schedules/{id}/attendances` (`attendance.input_fallback`).
+  - Hanya terbuka untuk Wali Kelas dari kelas jadwal tersebut **setelah** jam selesai pelajaran (`end_time`) lewat dan guru tidak hadir (`status = "tidak_hadir"`). Mencatat `source = "fallback_wali_kelas"`.
+- **F5.3 Ubah Status Absensi Siswa (`PATCH /attendances/{id}`)**:
+  - Permission `attendance.update`, wajib menyertakan `updated_at` (_optimistic locking_ → `409 STALE_DATA`), mencatat `source = "manual_edit"`, dan menghitung ulang Alpha harian (`F5.10`).
+  - **Batas Waktu & Cakupan Role:** Guru Mapel hanya dapat mengubah absensi pada **hari yang sama**; Wali Kelas dapat mengubah untuk siswa di kelas perwaliannya dalam semester aktif; Admin & Waka Kurikulum untuk seluruh sekolah.
+- **F5.4 & F5.5 Lihat, Rekap, & Export Absensi Siswa**:
+  - `GET /attendances` (`attendance.view`): Daftar detail absensi berhalaman + ringkasan jumlah status (`total`, `hadir`, `izin`, `sakit`, `alpha`, `dispensasi`). Siswa & Siswa Inti di-scope ketat hanya melihat data dirinya sendiri.
+  - `GET /attendances/recap` (`attendance.view`): Rekap agregasi per siswa dengan dukungan `preset=today|this_week|this_month` atau `date_from`/`date_to`, lengkap dengan jumlah hari Alpha harian dan status peringatan dini (`3/5/9` hari).
+  - `GET /attendances/export` (`attendance.export` — Admin, Waka Kurikulum, Waka Kesiswaan, Wali Kelas): Mengunduh file `.xlsx` rekap absensi siswa dan mencatat event `ATTENDANCE_EXPORTED`.
+- **F5.6 & F5.7 Pengajuan & Verifikasi Izin/Sakit Siswa (`/leave-requests`)**:
+  - `POST /leave-requests` (`leave_request.submit` — Siswa & Siswa Inti): Pengajuan `izin` atau `sakit` untuk diri sendiri pada hari ini **sebelum pukul `09:00` WIB** (`422 LEAVE_REQUEST_DEADLINE_PASSED` bila lewat). Mendukung `multipart/form-data` (upload file bukti `JPG/PNG/WEBP/PDF <= 5 MB`) maupun JSON. Maksimal 1 pengajuan per siswa per tanggal (`409 LEAVE_REQUEST_ALREADY_ACTIVE`).
+  - `PATCH /leave-requests/{id}/approve` & `PATCH /leave-requests/{id}/reject` (`leave_request.review` — Wali Kelas): Keputusan bersifat final (`409 LEAVE_REQUEST_ALREADY_REVIEWED` bila sudah diproses).
+    - **Approve (`disetujui`):** Otomatis mengisi `student_attendances` pada seluruh jadwal pelajaran kelas di tanggal tersebut dengan `status = izin/sakit` dan `source = "auto_from_leave_request"`.
+    - **Reject (`ditolak`):** Otomatis mengisi `student_attendances` pada seluruh jadwal pelajaran kelas di tanggal tersebut dengan `status = "alpha"` dan `source = "auto_from_leave_request"`, lalu menghitung ulang Alpha (`F5.10`).
+- **F5.8 Upload Surat Izin Pulang (Tatib) & Surat Dispensasi (`/permission-letters`)**:
+  - `POST /permission-letters` (`permission_letter.upload` — khusus `siswa_inti`): Mengunggah bukti foto/PDF surat `pulang_tatib` atau `dispensasi` untuk siswa di kelas yang sama (`403 STUDENT_OUT_OF_SCOPE` jika siswa kelas lain). Bersifat _append-only_ (tanpa edit/hapus).
+  - `GET /permission-letters` (`attendance.view`): Melihat daftar surat izin sesuai cakupan role.
+- **F5.9 Status Izin/Sakit Kelas Hari Ini (`GET /leave-requests/class-today` & `GET /leave-requests`)**:
+  - Widget khusus untuk Siswa Inti & Guru Mapel guna melihat siapa saja siswa di kelas yang mengajukan izin/sakit hari ini (`draft`/`disetujui`/`ditolak`) **tanpa** mengekspos alasan pribadi (`reason`) maupun file bukti (`evidence_file_url`).
+- **F5.10 Perhitungan Akumulasi Alpha & Peringatan Dini (`GET /attendances/alpha-warnings`)**:
+  - Siswa dihitung **1 hari Alpha** (`alpha_daily_summaries.is_alpha = true`) apabila **> 75%** (`lesson_alpha * 4 > lesson_total * 3`) dari total jam pelajaran terjadwal di kelasnya pada hari tersebut berstatus `alpha` murni.
+  - Saat akumulasi hari Alpha siswa dalam 1 tahun ajaran melintasi ambang **3 hari**, **5 hari**, atau **9 hari**, sistem otomatis mencatat `alpha_warning_logs` dan event `ALPHA_WARNING_TRIGGERED`.
+
+### Epic 6 — Teacher Attendance & QR
+
+Tersedia di prefix **`/api/v1/teacher-attendance`**:
+
+- **F6.1 Generate QR Code & Kode Cadangan (`POST /teacher-attendance/qr/generate`)**:
+  - Permission `teacher_attendance.generate_qr` (`siswa_inti`, `wali_kelas`).
+  - Otomatis mendeteksi jadwal bertipe `pelajaran` yang sedang berlangsung saat ini (`Asia/Jakarta`, `start_time <= now <= end_time`) pada kelas pemanggil (`422 SCHEDULE_NOT_ACTIVE` bila tidak ada jadwal aktif, `422 SCHEDULE_TYPE_NOT_SUPPORTED` bila jadwal bertipe `kegiatan`).
+  - Menghasilkan `qr_token` (32 karakter hex) dan `backup_code` (6 karakter alfanumerik huruf besar tanpa karakter ambigu `0/O/1/I/L`) di _in-memory cache_ dengan **TTL 30 detik** (`expires_in_seconds: 30`). Hanya 1 pasang token/kode aktif per `schedule_id` pada satu waktu.
+- **F6.2 Konfirmasi Kehadiran Guru (`POST /teacher-attendance/confirm`)**:
+  - Permission `teacher_attendance.confirm` (`guru_mapel`).
+  - Menerima `qr_token` (`confirmation_method = "qr_scan"`) atau `backup_code` (`confirmation_method = "kode_cadangan"`). Menolak dengan `400 QR_CODE_INVALID` atau `400 QR_CODE_EXPIRED` bila token tidak valid/kedaluwarsa, serta `409 TEACHER_ATTENDANCE_ALREADY_RECORDED` bila sudah tercatat.
+  - **Deteksi Otomatis Guru Pengganti:** Jika guru yang scan adalah guru terjadwal → `status = "hadir"`; jika guru lain → `status = "guru_pengganti"` (`is_substitute: true`).
+  - Mengembalikan `attendance_form_unlocked: true` sehingga aplikasi mobile guru dapat langsung membuka form ceklis absensi siswa (`F5.1`).
+- **F6.3 Pencatatan Otomatis Guru Tidak Hadir (Background Worker & On-Read Sync)**:
+  - Setiap jadwal `pelajaran` yang telah melewati `end_time` tanpa konfirmasi kehadiran otomatis dicatat ke `teacher_attendances` dengan `status = "tidak_hadir"` dan menulis audit log `TEACHER_ATTENDANCE_MARKED_ABSENT` (`actor_user_id = NULL`), sekaligus membuka gerbang _fallback_ untuk Wali Kelas (`F5.2`).
+- **F6.4 Lihat Rekap, Tambah Keterangan, & Koreksi Status Kehadiran Guru**:
+  - `GET /teacher-attendance` & `GET /teacher-attendance/{id}` (`teacher_attendance.view`): Menyajikan daftar kehadiran guru berhalaman beserta objek `summary` (`total_sessions`, `total_hadir`, `total_guru_pengganti`, `total_tidak_hadir`, `attendance_rate_percent`). Untuk `guru_mapel`, data dipaksa _server-side_ hanya untuk jadwal miliknya.
+  - `PATCH /teacher-attendance/{id}/keterangan` (`teacher_attendance.annotate` — Admin & Waka Kurikulum): Mengisi/mengubah catatan `keterangan` dengan _optimistic locking_ `updated_at` (`409 STALE_DATA`).
+  - `PATCH /teacher-attendance/{id}/correct` (alias `/status`, `teacher_attendance.annotate` — Admin & Waka Kurikulum): Mengoreksi status kehadiran guru (`hadir`, `guru_pengganti`, `tidak_hadir`) dengan `confirmation_method = "koreksi_admin"`, wajib menyertakan `reason` (`422 REASON_REQUIRED`) dan `updated_at` (`409 STALE_DATA`).
+- **F6.5 Export Laporan Kehadiran Guru (`GET /teacher-attendance/export`)**:
+  - Permission `teacher_attendance.export` (Admin & Waka Kurikulum). Mengunduh file `.xlsx` laporan kehadiran guru sesuai filter `date_from`, `date_to`, `preset` (`this_week`|`this_month`), `teacher_id`, `class_id`, dan `status`.
+
 **Kontrak umum:**
 
 - **Base URL (lokal):** `http://localhost:8080`
@@ -424,6 +511,13 @@ Daftar skenario untuk memverifikasi Epic 1 & 2 secara manual (PowerShell). Kolom
 - Menonaktifkan akun mencabut seluruh sesinya; user tersebut akan menerima `401 UNAUTHORIZED` pada request berikutnya. Aktivasi mereset alasan nonaktif dan counter login gagal.
 - Aksi pada akun sendiri (`DELETE`, ubah status, cabut role Admin sendiri) ditolak `403 SELF_ACTION_FORBIDDEN`. Penghapusan akun yang masih punya riwayat data ditolak `409 ACCOUNT_HAS_HISTORY`.
 - `GET /users` mendukung `q` (nama/email/NISN), `role[]` (nama role, boleh lebih dari satu), `status=active|inactive`, `include_archived`, `page`, dan `limit`. Karakter `%`/`_` pada `q` dicari sebagai teks literal. Akun terarsip disembunyikan secara default.
+- **Alur QR Kehadiran Guru → Ceklis Absensi Siswa (Epic 6 & Epic 5):**
+  1. `siswa_inti` atau `wali_kelas` memanggil `POST /api/v1/teacher-attendance/qr/generate` untuk menampilkan QR (`qr_token`) dan kode cadangan 6 karakter (`backup_code`) di layar kelas. Pasang _countdown timer_ **30 detik** (`expires_in_seconds: 30`) di UI; jika habis, panggil endpoint generate ulang.
+  2. `guru_mapel` memindai QR atau mengetik kode cadangan ke `POST /api/v1/teacher-attendance/confirm`. Jika sukses (`attendance_form_unlocked: true`), arahkan langsung ke halaman form ceklis absensi siswa `GET /api/v1/schedules/{id}/attendance-form`.
+  3. Pada form ceklis absensi siswa, baris siswa dengan `is_locked_by_leave_request: true` harus ditampilkan dalam kondisi _disabled/locked_ di UI karena status `izin`/`sakit`-nya sudah disetujui Wali Kelas.
+  4. Jika jam pelajaran sudah selesai (`end_time` lewat) dan guru tidak hadir (`status = "tidak_hadir"`), Wali Kelas dapat membuka form yang sama (`form_mode: "fallback_wali_kelas"`) dan menyubmit absensi siswa.
+- **Upload Bukti Izin/Sakit (`POST /api/v1/leave-requests`) & Surat Tatib/Dispensasi (`POST /api/v1/permission-letters`):**
+  - Gunakan `Content-Type: multipart/form-data` dengan field file `evidence_file` (mendukung `.jpg`, `.jpeg`, `.png`, `.webp`, `.pdf` maksimal **5 MB**). File yang berhasil diunggah dapat diakses melalui path statis `/uploads/...`.
 
 **Mobile & Desktop**
 
