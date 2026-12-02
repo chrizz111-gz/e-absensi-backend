@@ -22,6 +22,12 @@ var alphaWarningThresholds = []int16{
 	models.AlphaThresholdWarning9,
 }
 
+// LeaveRequestActivitySyncListener adalah listener decoupled (Epic 8 F8.3)
+// untuk menyinkronkan approval/rejection Form Izin/Sakit ke absensi kegiatan.
+type LeaveRequestActivitySyncListener interface {
+	OnLeaveRequestReviewedTx(ctx context.Context, tx *gorm.DB, leaveReq *models.LeaveRequest, now time.Time) error
+}
+
 // StudentAttendanceService mengelola seluruh proses bisnis EPIC 5 (Student Attendance F5.1-F5.10).
 type StudentAttendanceService struct {
 	db                 *gorm.DB
@@ -33,7 +39,15 @@ type StudentAttendanceService struct {
 	teachers           *repositories.TeacherRepository
 	students           *repositories.StudentRepository
 	audit              AuditLogger
+	leaveListeners     []LeaveRequestActivitySyncListener
 	now                func() time.Time
+}
+
+// RegisterLeaveReviewListener mendaftarkan listener event review izin/sakit (Epic 8 F8.3).
+func (s *StudentAttendanceService) RegisterLeaveReviewListener(l LeaveRequestActivitySyncListener) {
+	if l != nil {
+		s.leaveListeners = append(s.leaveListeners, l)
+	}
 }
 
 // NewStudentAttendanceService membuat instance StudentAttendanceService.
@@ -239,6 +253,13 @@ func (s *StudentAttendanceService) SubmitScheduleAttendances(ctx context.Context
 				"Siswa tidak terdaftar pada kelas jadwal ini",
 			)
 		}
+		if _, dup := submittedByStudent[item.StudentID]; dup {
+			return nil, validationError(
+				fmt.Sprintf("items[%d].student_id", idx),
+				utils.FieldInvalidID,
+				"student_id duplikat pada daftar absensi",
+			)
+		}
 		stStatus := strings.ToLower(strings.TrimSpace(item.Status))
 		if !isValidStudentAttendanceStatus(stStatus) {
 			return nil, validationError(
@@ -256,6 +277,13 @@ func (s *StudentAttendanceService) SubmitScheduleAttendances(ctx context.Context
 		}
 		item.Status = stStatus
 		submittedByStudent[item.StudentID] = item
+	}
+
+	// Wajib seluruh siswa aktif di kelas memiliki status absensi (F5.1).
+	for _, st := range classStudents {
+		if _, ok := submittedByStudent[st.ID]; !ok {
+			return nil, validationError("items", utils.FieldRequired, fmt.Sprintf("Status absensi untuk siswa %s wajib diisi", st.User.Name))
+		}
 	}
 
 	// Muat pengajuan izin/sakit yang sudah disetujui Wali Kelas pada tanggal jadwal ini.
@@ -563,21 +591,10 @@ func (s *StudentAttendanceService) authorizeAttendanceEdit(actorID int64, actorR
 		}
 	}
 
-	// Guru Mapel hanya dapat mengedit absensi pada jadwal yang diampunya DAN pada hari yang sama.
+	// Guru Mapel hanya dapat mengedit ceklis yang ia input sendiri (recorded_by) DAN pada hari yang sama.
 	if hasAnyRole(actorRoles, models.RoleGuruMapel) {
-		teacher, err := s.teachers.FindByUserID(actorID)
-		if err != nil {
-			return utils.ErrForbidden
-		}
-		isOwner := schedule.TeacherID == teacher.ID
-		if !isOwner {
-			ta, err := s.teacherAttendances.FindByScheduleID(schedule.ID)
-			if err == nil && ta != nil && ta.ConfirmedTeacherID != nil && *ta.ConfirmedTeacherID == teacher.ID {
-				isOwner = true
-			}
-		}
-		if !isOwner {
-			return utils.ErrForbidden.WithMessage("Anda hanya dapat mengubah absensi pada jadwal yang Anda ampu")
+		if rec.RecordedBy != actorID {
+			return utils.ErrForbidden.WithMessage("Guru Mapel hanya dapat mengubah absensi yang diinput oleh dirinya sendiri")
 		}
 		now := s.now().In(jakartaLocation())
 		todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
@@ -1043,6 +1060,15 @@ func (s *StudentAttendanceService) reviewLeaveRequest(ctx context.Context, actor
 			return err
 		}
 
+		// Emit event internal LEAVE_REQUEST_APPROVED / LEAVE_REQUEST_REJECTED secara decoupled (Epic 8 F8.3).
+		reviewedCopy := *locked
+		reviewedCopy.Status = decision
+		for _, listener := range s.leaveListeners {
+			if err := listener.OnLeaveRequestReviewedTx(ctx, tx, &reviewedCopy, now); err != nil {
+				return err
+			}
+		}
+
 		action := ActionLeaveRequestApproved
 		if decision == models.LeaveRequestStatusDitolak {
 			action = ActionLeaveRequestRejected
@@ -1175,7 +1201,7 @@ func (s *StudentAttendanceService) GetClassTodayLeaveSummary(ctx context.Context
 			return nil, utils.ErrForbidden
 		}
 		params.RestrictToClassIDs = waliClassIDs
-	} else if hasAnyRole(actorRoles, models.RoleSiswaInti) {
+	} else if hasAnyRole(actorRoles, models.RoleSiswaInti, models.RoleSiswa) {
 		student, err := s.students.FindByUserID(actorID)
 		if err != nil || student.ClassID == nil {
 			return nil, utils.ErrForbidden

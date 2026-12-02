@@ -139,6 +139,14 @@ var (
 	ErrScheduleNotActive                = NewAppError(http.StatusUnprocessableEntity, CodeScheduleNotActive, "Tidak ada jadwal pelajaran yang sedang berlangsung saat ini")
 	ErrReasonRequired                   = NewAppError(http.StatusUnprocessableEntity, CodeReasonRequired, "Alasan koreksi wajib diisi")
 
+	// Epic 7 - Teaching Journal
+	ErrJournalNotFound         = NewAppError(http.StatusNotFound, CodeJournalNotFound, "Jurnal mengajar tidak ditemukan")
+	ErrJournalAlreadyExists    = NewAppError(http.StatusConflict, CodeJournalAlreadyExists, "Jurnal mengajar untuk jadwal ini sudah pernah diisi")
+	ErrJournalEditWindowClosed = NewAppError(http.StatusForbidden, CodeJournalEditWindowClosed, "Batas waktu pengisian atau perubahan jurnal hanya diizinkan pada hari yang sama dengan tanggal jadwal")
+
+	// Epic 8 - School Activity Attendance
+	ErrActivityAttendanceNotFound = NewAppError(http.StatusNotFound, CodeActivityAttendanceNotFound, "Data absensi kegiatan tidak ditemukan")
+
 	ErrOTPInvalid       = NewAppError(http.StatusBadRequest, CodeOTPInvalid, "Kode OTP salah")
 	ErrOTPExpired       = NewAppError(http.StatusBadRequest, CodeOTPExpired, "Kode OTP sudah kedaluwarsa, silakan minta kode baru")
 	ErrOTPTooMany       = NewAppError(http.StatusTooManyRequests, CodeOTPTooMany, "Terlalu banyak percobaan OTP, silakan minta kode baru")

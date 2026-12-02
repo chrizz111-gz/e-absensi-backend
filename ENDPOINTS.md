@@ -1,6 +1,6 @@
-# E-Absensi — Dokumentasi API (Epic 1, 2, 3, & 4)
+# E-Absensi — Dokumentasi API (Epic 1 s.d. Epic 8)
 
-Referensi kontrak API untuk **tim frontend (Mobile, Web, Desktop)**. Dokumen ini berisi **konvensi response, alur autentikasi, daftar endpoint, kode error, role, permission, dan rate limit** untuk modul **Epic 1 (Auth)**, **Epic 2 (User & RBAC)**, **Epic 3 (Master Data)**, dan **Epic 4 (Jadwal)**.
+Referensi kontrak API untuk **tim frontend (Mobile, Web, Desktop)**. Dokumen ini berisi **konvensi response, alur autentikasi, daftar endpoint, kode error, role, permission, dan rate limit** untuk modul **Epic 1 (Auth)**, **Epic 2 (User & RBAC)**, **Epic 3 (Master Data)**, **Epic 4 (Jadwal)**, **Epic 5 (Absensi Siswa)**, **Epic 6 (Kehadiran Guru)**, **Epic 7 (Jurnal Mengajar)**, dan **Epic 8 (Absensi Kegiatan)**.
 
 > Cara menjalankan server, konfigurasi `.env`, skenario uji manual, dan CORS ada di **[README.md](README.md)**.
 
@@ -1332,7 +1332,63 @@ Kehadiran guru wajib dikonfirmasi per sesi jadwal pelajaran (`type = 'pelajaran'
 | GET | `/api/v1/teacher-attendance/{id}` | `teacher_attendance.view` | `admin`, `waka_kurikulum`, `waka_kesiswaan`, `guru_mapel` | Detail satu kehadiran guru |
 | PATCH | `/api/v1/teacher-attendance/{id}/keterangan` | `teacher_attendance.annotate` | `admin`, `waka_kurikulum` | Tambah/ubah catatan keterangan kehadiran guru (wajib `updated_at`) |
 | PATCH | `/api/v1/teacher-attendance/{id}/correct` | `teacher_attendance.annotate` | `admin`, `waka_kurikulum` | Koreksi status kehadiran guru (`koreksi_admin`, wajib `reason` & `updated_at`) |
+| PATCH | `/api/v1/teacher-attendance/{id}/status` | `teacher_attendance.annotate` | `admin`, `waka_kurikulum` | Alias dari `/correct` |
 | GET | `/api/v1/teacher-attendance/export` | `teacher_attendance.export` | `admin`, `waka_kurikulum` | Export laporan kehadiran guru ke Excel (`.xlsx`) |
+
+---
+
+## Epic 7 — Teaching Journal
+
+Jurnal mengajar disimpan **satu baris per jadwal** (`teaching_journals.schedule_id` unik) dan berlaku untuk jadwal `pelajaran` maupun `kegiatan`. Jurnal **tidak bergantung** pada konfirmasi kehadiran guru (`teacher_attendances`).
+
+### Matriks Permission & Endpoint Epic 7
+
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| POST | `/api/v1/schedules/{id}/journal` | `journal.fill` | `guru_mapel` (guru terjadwal) | Isi jurnal pertama kali (`201 CREATED`) |
+| GET | `/api/v1/journals` | `journal.view` / `journal.view_all` | `guru_mapel` (miliknya), `admin`, `waka_kurikulum` | Daftar & rekap jurnal berhalaman |
+| GET | `/api/v1/journals/export` | `journal.view_all` | `admin`, `waka_kurikulum` | Export rekap jurnal ke Excel (`.xlsx`) |
+| GET | `/api/v1/journals/{id}/download` | `journal.view` / `journal.view_all` | `guru_mapel` (miliknya), `admin`, `waka_kurikulum` | Unduh satu jurnal sebagai PDF |
+| PATCH | `/api/v1/journals/{id}` | `journal.fill` | `guru_mapel` (guru terjadwal) | Ubah jurnal pada hari yang sama |
+| PATCH | `/api/v1/journals/{id}/correct` | `journal.manage` | `admin` | Koreksi jurnal tanpa batas hari |
+
+### Aturan utama Epic 7
+
+- `POST` dan `PATCH /journals/{id}` hanya boleh dilakukan oleh guru yang tercatat di `schedules.teacher_id`, pada **hari yang sama** dengan tanggal jadwal. Jika lewat → `403 JOURNAL_EDIT_WINDOW_CLOSED`.
+- `PATCH /journals/{id}` wajib menyertakan `updated_at`; nilai usang → `409 STALE_DATA`.
+- `PATCH /journals/{id}/correct` wajib `materi`, `deskripsi_kegiatan`, dan `updated_at`; tidak dibatasi hari yang sama.
+- `GET /journals` default rentang **bulan berjalan**. Filter: `date_from`, `date_to`, `teacher_id`, `class_id`, `subject_id`, `is_filled`, `page`, `limit`.
+- Response `GET /journals` memuat `items`, `summary` (`total_schedules`, `total_filled`, `total_unfilled`, `completion_rate_percent`), `date_from`, `date_to`, dan `meta`.
+- Jurnal yang belum diisi pada jadwal yang sudah lewat diberi `status_label: "Guru Mapel tidak mengisi jurnal"`.
+- **F7.5** berjalan sebagai background worker (setiap 1 menit) dan mencatat `journal_reminder_logs` + event `JOURNAL_REMINDER_TRIGGERED`; tidak ada endpoint publik untuk log pengingat.
+
+---
+
+## Epic 8 — School Activity Attendance
+
+Absensi kegiatan hanya berlaku untuk jadwal bertipe `kegiatan`. Jika endpoint dipanggil untuk jadwal `pelajaran` → `422 SCHEDULE_TYPE_NOT_SUPPORTED`.
+
+### Matriks Permission & Endpoint Epic 8
+
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/schedules/{id}/activity-participants` | `activity_attendance.view_participants` / `activity_attendance.view_all` | `wali_kelas` (kelasnya), `admin`, `waka_kurikulum`, `waka_kesiswaan` | Daftar peserta kegiatan + pre-fill izin/sakit |
+| POST | `/api/v1/schedules/{id}/activity-attendance` | `activity_attendance.fill` | `wali_kelas` (kelas jadwal tersebut) | Input/ubah absensi kegiatan (`201` baru, `200` update) |
+| GET | `/api/v1/activity-attendance` | `activity_attendance.view_participants` / `activity_attendance.view_all` | `wali_kelas` (kelasnya), `admin`, `waka_kurikulum`, `waka_kesiswaan` | Daftar absensi kegiatan berhalaman |
+| GET | `/api/v1/activity-attendance/export` | `activity_attendance.view_participants` / `activity_attendance.view_all` | `wali_kelas` (kelasnya), `admin`, `waka_kurikulum`, `waka_kesiswaan` | Export absensi kegiatan ke Excel (`.xlsx`) |
+| PATCH | `/api/v1/activity-attendance/{id}/correct` | `activity_attendance.manage` | `admin`, `waka_kurikulum` | Koreksi status absensi kegiatan |
+
+### Aturan utama Epic 8
+
+- **`POST /schedules/{id}/activity-attendance` hanya untuk `wali_kelas` dari kelas jadwal tersebut.** Dijaga dua lapis:
+  1. Middleware `RequirePermission(activity_attendance.fill)` — seed `029` hanya memberi grant ke `wali_kelas`.
+  2. Service memvalidasi `FindIDsByWaliKelas(actorID)` terhadap `schedule.class_id`; role lain atau wali kelas dari kelas lain → `403 FORBIDDEN`.
+- Body `POST`: `items[]` berisi `student_id`, `status`, `note` (opsional). Status valid: `hadir`, `izin`, `sakit`, `alpha`, `dispensasi`. `student_id` harus siswa aktif pada kelas jadwal dan tidak boleh duplikat.
+- `GET /schedules/{id}/activity-participants` memuat `schedule`, `is_already_recorded`, dan `participants`; siswa dengan izin/sakit disetujui otomatis terisi dan ditandai `pre_filled_from_leave: true`.
+- **F8.3:** saat pengajuan izin/sakit disetujui/ditolak (Epic 5), seluruh jadwal `kegiatan` kelas tersebut pada tanggal itu ikut di-upsert dengan source `auto_from_leave_request` (`izin`/`sakit` saat disetujui, `alpha` saat ditolak).
+- `GET /activity-attendance` default rentang **bulan berjalan**. Filter: `date_from`, `date_to`, `class_id`, `activity_name`, `status`, `page`, `limit`.
+- `PATCH /activity-attendance/{id}/correct` wajib `status`, `alasan_koreksi`, dan `updated_at`; nilai usang → `409 STALE_DATA`. Source berubah menjadi `manual_correction`.
+- `GET /activity-attendance/export` mengembalikan file `.xlsx`. Jika filter tidak menghasilkan data, server membalas `200 SUCCESS` dengan `data.exported_count: 0` (bukan file kosong).
 
 ---
 
@@ -1402,6 +1458,10 @@ Branching di frontend sebaiknya memakai field **`code`**, bukan `message`.
 | `SCHEDULE_ALREADY_ACTIVITY`      | 409  | Jadwal sudah berstatus `kegiatan`                                           |
 | `SCHEDULE_ALREADY_LESSON`        | 409  | Jadwal sudah berstatus `pelajaran`                                          |
 | `SCHEDULE_IN_USE`                | 409  | Jadwal sudah memiliki data absensi/jurnal/kegiatan terkait                  |
+| `JOURNAL_NOT_FOUND`              | 404  | Jurnal mengajar tidak ditemukan                                             |
+| `JOURNAL_ALREADY_EXISTS`         | 409  | Jurnal untuk jadwal tersebut sudah pernah diisi                             |
+| `JOURNAL_EDIT_WINDOW_CLOSED`     | 403  | Pengisian/perubahan jurnal hanya boleh pada hari yang sama dengan jadwal    |
+| `ACTIVITY_ATTENDANCE_NOT_FOUND`  | 404  | Data absensi kegiatan tidak ditemukan                                       |
 | `ATTENDANCE_FORM_NOT_AVAILABLE`  | 403  | Form absensi belum terbuka (guru belum konfirmasi QR / jam belum selesai)   |
 | `ATTENDANCE_ALREADY_RECORDED`    | 409  | Ceklis absensi pada jadwal ini sudah pernah disubmit                        |
 | `ATTENDANCE_NOT_FOUND`           | 404  | Data absensi siswa tidak ditemukan                                          |
@@ -1416,7 +1476,7 @@ Branching di frontend sebaiknya memakai field **`code`**, bukan `message`.
 | `QR_CODE_INVALID`                | 400  | QR Code atau kode cadangan tidak dikenal                                    |
 | `TEACHER_ATTENDANCE_ALREADY_RECORDED` | 409 | Kehadiran guru untuk jadwal ini sudah tercatat                           |
 | `TEACHER_ATTENDANCE_NOT_FOUND`   | 404  | Data kehadiran guru tidak ditemukan                                         |
-| `SCHEDULE_TYPE_NOT_SUPPORTED`    | 422  | Operasi hanya berlaku untuk jadwal bertipe `pelajaran`                      |
+| `SCHEDULE_TYPE_NOT_SUPPORTED`    | 422  | Operasi hanya berlaku untuk tipe jadwal yang sesuai (`pelajaran`/`kegiatan`) |
 | `SCHEDULE_NOT_ACTIVE`            | 422  | Tidak ada jadwal pelajaran yang sedang berlangsung saat ini                 |
 | `REASON_REQUIRED`                | 422  | Alasan koreksi status kehadiran guru wajib diisi                            |
 | `INTERNAL_ERROR`                 | 500  | Kesalahan server                                                            |

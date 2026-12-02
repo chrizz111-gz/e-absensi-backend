@@ -24,6 +24,9 @@ const (
 	TargetTypeLeaveRequest      = "LEAVE_REQUEST"
 	TargetTypePermissionLetter  = "PERMISSION_LETTER"
 	TargetTypeAlphaWarning      = "ALPHA_WARNING"
+	TargetTypeTeachingJournal    = "TEACHING_JOURNAL"
+	TargetTypeJournalReminder    = "JOURNAL_REMINDER"
+	TargetTypeActivityAttendance = "ACTIVITY_ATTENDANCE"
 )
 
 // Kode event kanonik Epic 2 hingga Epic 6 pada tabel activity_logs.
@@ -75,6 +78,20 @@ const (
 	ActionTeacherAttendanceMarkedAbsent = "TEACHER_ATTENDANCE_MARKED_ABSENT"
 	ActionTeacherAttendanceAnnotated    = "TEACHER_ATTENDANCE_ANNOTATED"
 	ActionTeacherAttendanceCorrected    = "TEACHER_ATTENDANCE_CORRECTED"
+
+	// Epic 7
+	ActionJournalFilled            = "JOURNAL_FILLED"
+	ActionJournalUpdated           = "JOURNAL_UPDATED"
+	ActionJournalCorrected         = "JOURNAL_CORRECTED"
+	ActionJournalExported          = "JOURNAL_EXPORTED"
+	ActionJournalReminderTriggered = "JOURNAL_REMINDER_TRIGGERED"
+
+	// Epic 8
+	ActionActivityAttendanceFilled     = "ACTIVITY_ATTENDANCE_FILLED"
+	ActionActivityAttendanceUpdated    = "ACTIVITY_ATTENDANCE_UPDATED"
+	ActionActivityAttendanceAutoFilled = "ACTIVITY_ATTENDANCE_AUTO_FILLED"
+	ActionActivityAttendanceCorrected  = "ACTIVITY_ATTENDANCE_CORRECTED"
+	ActionActivityAttendanceExported   = "ACTIVITY_ATTENDANCE_EXPORTED"
 )
 
 // AuditEvent adalah satu baris log aktivitas yang ditulis di transaksi yang

@@ -80,6 +80,16 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 	studentAttendanceService := services.NewStudentAttendanceService(db, auditLogger, teacherAttendanceService)
 	studentAttendanceController := controllers.NewStudentAttendanceController(studentAttendanceService)
 
+	// Epic 7 Service, Background Worker (F7.5), & Controller
+	teachingJournalService := services.NewTeachingJournalService(db, auditLogger)
+	teachingJournalService.StartReminderWorker(context.Background(), time.Minute)
+	teachingJournalController := controllers.NewTeachingJournalController(teachingJournalService)
+
+	// Epic 8 Service, Event Listener (F8.3), & Controller
+	activityAttendanceService := services.NewActivityAttendanceService(db, auditLogger)
+	studentAttendanceService.RegisterLeaveReviewListener(activityAttendanceService)
+	activityAttendanceController := controllers.NewActivityAttendanceController(activityAttendanceService)
+
 	// Static file serving untuk bukti foto/PDF izin, sakit, & surat tatib/dispensasi
 	r.Static("/uploads", "./uploads")
 
@@ -309,12 +319,32 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				),
 				studentAttendanceController.SubmitScheduleAttendances,
 			)
+
+			// Epic 7 F7.1: Isi Jurnal Mengajar per Jadwal
+			schedules.POST("/:id/journal",
+				middlewares.RequirePermission(db, models.PermissionJournalFill),
+				teachingJournalController.FillJournal,
+			)
+
+			// Epic 8 F8.1 & F8.2: Peserta & Absensi Kegiatan Sekolah
+			schedules.GET("/:id/activity-participants",
+				middlewares.RequireAnyPermission(db,
+					models.PermissionActivityAttendanceViewParticipants,
+					models.PermissionActivityAttendanceViewAll,
+				),
+				activityAttendanceController.GetParticipants,
+			)
+			schedules.POST("/:id/activity-attendance",
+				middlewares.RequirePermission(db, models.PermissionActivityAttendanceFill),
+				activityAttendanceController.SubmitActivityAttendance,
+			)
 		}
 
 		// Epic 6 F6.1-F6.5: Kehadiran Guru & QR
 		teacherAttendance := apiV1.Group("/teacher-attendance")
 		{
 			teacherAttendance.POST("/qr/generate",
+				middlewares.RateLimit(config.RateLimitRPS, config.RateLimitBurst),
 				middlewares.RequirePermission(db, models.PermissionTeacherAttendanceGenerateQR),
 				teacherAttendanceController.GenerateQR,
 			)
@@ -408,6 +438,54 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 			permissionLetters.GET("",
 				middlewares.RequirePermission(db, models.PermissionAttendanceView),
 				studentAttendanceController.ListPermissionLetters,
+			)
+		}
+
+		// Epic 7 F7.1-F7.4: Jurnal Mengajar (Teaching Journal)
+		journals := apiV1.Group("/journals")
+		{
+			journals.GET("",
+				middlewares.RequireAnyPermission(db, models.PermissionJournalView, models.PermissionJournalViewAll),
+				teachingJournalController.List,
+			)
+			journals.GET("/export",
+				middlewares.RequirePermission(db, models.PermissionJournalViewAll),
+				teachingJournalController.ExportExcel,
+			)
+			journals.GET("/:id/download",
+				middlewares.RequireAnyPermission(db, models.PermissionJournalView, models.PermissionJournalViewAll),
+				teachingJournalController.DownloadPDF,
+			)
+			journals.PATCH("/:id",
+				middlewares.RequirePermission(db, models.PermissionJournalFill),
+				teachingJournalController.UpdateJournal,
+			)
+			journals.PATCH("/:id/correct",
+				middlewares.RequirePermission(db, models.PermissionJournalManage),
+				teachingJournalController.CorrectJournal,
+			)
+		}
+
+		// Epic 8 F8.4 & F8.5: Rekap, Koreksi, & Export Absensi Kegiatan Sekolah
+		activityAttendance := apiV1.Group("/activity-attendance")
+		{
+			activityAttendance.GET("",
+				middlewares.RequireAnyPermission(db,
+					models.PermissionActivityAttendanceViewParticipants,
+					models.PermissionActivityAttendanceViewAll,
+				),
+				activityAttendanceController.List,
+			)
+			activityAttendance.GET("/export",
+				middlewares.RequireAnyPermission(db,
+					models.PermissionActivityAttendanceViewParticipants,
+					models.PermissionActivityAttendanceViewAll,
+				),
+				activityAttendanceController.ExportExcel,
+			)
+			activityAttendance.PATCH("/:id/correct",
+				middlewares.RequirePermission(db, models.PermissionActivityAttendanceManage),
+				activityAttendanceController.Correct,
 			)
 		}
 	}

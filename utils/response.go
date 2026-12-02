@@ -73,6 +73,14 @@ const (
 	CodeScheduleNotActive                = "SCHEDULE_NOT_ACTIVE"
 	CodeReasonRequired                   = "REASON_REQUIRED"
 
+	// Epic 7 - Teaching Journal
+	CodeJournalNotFound         = "JOURNAL_NOT_FOUND"
+	CodeJournalAlreadyExists    = "JOURNAL_ALREADY_EXISTS"
+	CodeJournalEditWindowClosed = "JOURNAL_EDIT_WINDOW_CLOSED"
+
+	// Epic 8 - School Activity Attendance
+	CodeActivityAttendanceNotFound = "ACTIVITY_ATTENDANCE_NOT_FOUND"
+
 	CodeRegisterSuccess = "AUTH_REGISTER_SUCCESS"
 	CodeLoginSuccess    = "AUTH_LOGIN_SUCCESS"
 	CodeLogoutSuccess   = "AUTH_LOGOUT_SUCCESS"

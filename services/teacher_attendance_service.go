@@ -518,7 +518,7 @@ func (s *TeacherAttendanceService) Get(ctx context.Context, actorID int64, actor
 		return nil, utils.ErrInternal
 	}
 
-	if !hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum, models.RoleWakaKesiswaan) {
+	if !hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum) {
 		teacher, err := s.teachers.FindByUserID(actorID)
 		if err != nil {
 			return nil, utils.ErrForbidden
@@ -896,7 +896,7 @@ func (s *TeacherAttendanceService) resolveQRGeneratorScope(actorID int64, actorR
 }
 
 func (s *TeacherAttendanceService) applyTeacherAttendanceScoping(actorID int64, actorRoles []string, params *repositories.TeacherAttendanceListParams) error {
-	if hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum, models.RoleWakaKesiswaan) {
+	if hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum) {
 		return nil
 	}
 	if hasAnyRole(actorRoles, models.RoleGuruMapel) {

@@ -81,4 +81,16 @@ const (
 	PermissionTeacherAttendanceView       = "teacher_attendance.view"
 	PermissionTeacherAttendanceAnnotate   = "teacher_attendance.annotate"
 	PermissionTeacherAttendanceExport     = "teacher_attendance.export"
+
+	// Epic 7 - Teaching Journal
+	PermissionJournalFill    = "journal.fill"
+	PermissionJournalView    = "journal.view"
+	PermissionJournalViewAll = "journal.view_all"
+	PermissionJournalManage  = "journal.manage"
+
+	// Epic 8 - School Activity Attendance
+	PermissionActivityAttendanceViewParticipants = "activity_attendance.view_participants"
+	PermissionActivityAttendanceFill             = "activity_attendance.fill"
+	PermissionActivityAttendanceViewAll          = "activity_attendance.view_all"
+	PermissionActivityAttendanceManage           = "activity_attendance.manage"
 )

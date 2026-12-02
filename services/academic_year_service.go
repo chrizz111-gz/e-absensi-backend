@@ -17,7 +17,6 @@ import (
 
 const dateFormatYYYYMMDD = "2006-01-02"
 
-// AcademicYearService menangani logika bisnis Tahun Ajaran (Epic 3 F3.5).
 type AcademicYearService struct {
 	db    *gorm.DB
 	years *repositories.AcademicYearRepository
@@ -25,7 +24,6 @@ type AcademicYearService struct {
 	now   func() time.Time
 }
 
-// NewAcademicYearService membuat AcademicYearService baru.
 func NewAcademicYearService(db *gorm.DB, audit AuditLogger) *AcademicYearService {
 	if audit == nil {
 		audit = NewNoopAuditLogger()
@@ -38,7 +36,6 @@ func NewAcademicYearService(db *gorm.DB, audit AuditLogger) *AcademicYearService
 	}
 }
 
-// List mengambil daftar tahun ajaran dengan pencarian dan filter.
 func (s *AcademicYearService) List(ctx context.Context, filter dto.AcademicYearListFilter) (*dto.AcademicYearListResponse, error) {
 	page, limit, err := normalizePageLimit(filter.Page, filter.Limit)
 	if err != nil {
