@@ -103,7 +103,7 @@ func (r *TeacherAttendanceRepository) FindByScheduleID(scheduleID int64) (*model
 }
 
 // FindActiveLessonSchedulesForClasses mencari jadwal pelajaran yang sedang
-// berlangsung saat ini (schedule_date = date AND start_time <= nowTime <= end_time)
+// berlangsung saat ini (date = date AND start_time <= nowTime <= end_time)
 // untuk daftar class_id tertentu (F6.1).
 func (r *TeacherAttendanceRepository) FindActiveLessonSchedulesForClasses(classIDs []int64, date time.Time, nowTime string) ([]models.Schedule, error) {
 	if len(classIDs) == 0 {
@@ -114,7 +114,7 @@ func (r *TeacherAttendanceRepository) FindActiveLessonSchedulesForClasses(classI
 		Preload("Class").
 		Preload("Subject").
 		Preload("Teacher.User").
-		Where("class_id IN ? AND schedule_date = ? AND schedule_type = ? AND start_time <= ?::time AND end_time >= ?::time",
+		Where("class_id IN ? AND date = ? AND type = ? AND start_time <= ?::time AND end_time >= ?::time",
 			classIDs, date.Format("2006-01-02"), models.ScheduleTypeLesson, nowTime, nowTime).
 		Order("start_time ASC, id ASC").
 		Find(&items).Error
@@ -143,15 +143,19 @@ func (r *TeacherAttendanceRepository) Update(id int64, expectedUpdatedAt time.Ti
 func (r *TeacherAttendanceRepository) MarkAbsentForExpiredSchedules(todayDate, nowTime string) ([]AbsentMarkedItem, error) {
 	var inserted []AbsentMarkedItem
 	err := r.db.Raw(`
-		INSERT INTO teacher_attendances (schedule_id, status)
-		SELECT s.id, ?
+		INSERT INTO teacher_attendances (schedule_id, scheduled_teacher_id, status)
+		SELECT s.id, s.teacher_id, ?
 		FROM schedules s
 		LEFT JOIN teacher_attendances ta ON ta.schedule_id = s.id
 		WHERE ta.id IS NULL
-		  AND s.schedule_type = ?
+		  AND s.type = ?
+		  AND NOT EXISTS (
+		        SELECT 1 FROM school_holidays h
+		        WHERE h.is_active = true AND h.date = s.date
+		      )
 		  AND (
-		        s.schedule_date < ?::date
-		        OR (s.schedule_date = ?::date AND s.end_time < ?::time)
+		        s.date < ?::date
+		        OR (s.date = ?::date AND s.end_time < ?::time)
 		      )
 		ON CONFLICT (schedule_id) DO NOTHING
 		RETURNING id, schedule_id
@@ -171,10 +175,10 @@ func (r *TeacherAttendanceRepository) applyListFilters(db *gorm.DB, params Teach
 	}
 
 	if !params.DateFrom.IsZero() {
-		query = query.Where("schedules.schedule_date >= ?", params.DateFrom.Format("2006-01-02"))
+		query = query.Where("schedules.date >= ?", params.DateFrom.Format("2006-01-02"))
 	}
 	if !params.DateTo.IsZero() {
-		query = query.Where("schedules.schedule_date <= ?", params.DateTo.Format("2006-01-02"))
+		query = query.Where("schedules.date <= ?", params.DateTo.Format("2006-01-02"))
 	}
 	if params.RestrictToTeacherID != nil {
 		tid := *params.RestrictToTeacherID
@@ -226,7 +230,7 @@ func (r *TeacherAttendanceRepository) List(params TeacherAttendanceListParams) (
 	var items []models.TeacherAttendance
 	offset := (params.Page - 1) * params.Limit
 	err := r.applyListFilters(r.baseQuery().Select("teacher_attendances.*"), params).
-		Order("schedules.schedule_date DESC, schedules.start_time ASC, teacher_attendances.id DESC").
+		Order("schedules.date DESC, schedules.start_time ASC, teacher_attendances.id DESC").
 		Offset(offset).
 		Limit(params.Limit).
 		Find(&items).Error
@@ -241,7 +245,7 @@ func (r *TeacherAttendanceRepository) List(params TeacherAttendanceListParams) (
 func (r *TeacherAttendanceRepository) ListAllForExport(params TeacherAttendanceListParams) ([]models.TeacherAttendance, error) {
 	var items []models.TeacherAttendance
 	err := r.applyListFilters(r.baseQuery().Select("teacher_attendances.*"), params).
-		Order("schedules.schedule_date ASC, schedules.start_time ASC, teacher_attendances.id ASC").
+		Order("schedules.date ASC, schedules.start_time ASC, teacher_attendances.id ASC").
 		Find(&items).Error
 	if err != nil {
 		return nil, err

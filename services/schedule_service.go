@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -25,11 +24,11 @@ const (
 )
 
 var scheduleTemplateHeaders = []string{
-	"Tanggal (YYYY-MM-DD)",
-	"Jam Mulai (HH:MM)",
-	"Jam Selesai (HH:MM)",
+	"Hari",
+	"Jam Mulai",
+	"Jam Selesai",
 	"Nama Kelas",
-	"Kode Mata Pelajaran",
+	"Kode Mapel",
 	"Email Guru",
 }
 
@@ -40,25 +39,25 @@ type ScheduleUsageChecker interface {
 	HasAnyDependentRecords(scheduleID int64) (bool, error)
 }
 
-type cachedImportBatch struct {
-	ActorID      int64
-	ExpiresAt    time.Time
-	ValidRows    []models.Schedule
-	SkippedCount int64
+type cachedTemplateImportBatch struct {
+	ActorID        int64
+	ExpiresAt      time.Time
+	AcademicYearID int64
+	Semester       int16
+	ValidRows      []models.ScheduleTemplate
+	SkippedCount   int
 }
 
 type scheduleImportStore struct {
 	mu      sync.Mutex
-	batches map[string]cachedImportBatch
+	batches map[string]cachedTemplateImportBatch
 }
 
 func newScheduleImportStore() *scheduleImportStore {
-	return &scheduleImportStore{
-		batches: make(map[string]cachedImportBatch),
-	}
+	return &scheduleImportStore{batches: make(map[string]cachedTemplateImportBatch)}
 }
 
-func (s *scheduleImportStore) put(token string, batch cachedImportBatch, now time.Time) {
+func (s *scheduleImportStore) put(token string, batch cachedTemplateImportBatch, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, v := range s.batches {
@@ -69,36 +68,40 @@ func (s *scheduleImportStore) put(token string, batch cachedImportBatch, now tim
 	s.batches[token] = batch
 }
 
-func (s *scheduleImportStore) take(token string, actorID int64, now time.Time) (cachedImportBatch, bool) {
+func (s *scheduleImportStore) take(token string, actorID int64, now time.Time) (cachedTemplateImportBatch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	batch, ok := s.batches[token]
 	if !ok {
-		return cachedImportBatch{}, false
+		return cachedTemplateImportBatch{}, false
 	}
 	if !batch.ExpiresAt.After(now) || batch.ActorID != actorID {
 		if !batch.ExpiresAt.After(now) {
 			delete(s.batches, token)
 		}
-		return cachedImportBatch{}, false
+		return cachedTemplateImportBatch{}, false
 	}
 	delete(s.batches, token)
 	return batch, true
 }
 
-// ScheduleService menangani logika bisnis Manajemen Jadwal (Epic 4 F4.1-F4.6).
+// ScheduleService menangani logika bisnis Manajemen Jadwal (Epic 4).
 type ScheduleService struct {
-	db        *gorm.DB
-	schedules *repositories.ScheduleRepository
-	classes   *repositories.ClassRepository
-	subjects  *repositories.SubjectRepository
-	teachers  *repositories.TeacherRepository
-	students  *repositories.StudentRepository
-	users     *repositories.UserRepository
-	usage     ScheduleUsageChecker
-	imports   *scheduleImportStore
-	audit     AuditLogger
-	now       func() time.Time
+	db         *gorm.DB
+	schedules  *repositories.ScheduleRepository
+	templates  *repositories.ScheduleTemplateRepository
+	holidays   *repositories.SchoolHolidayRepository
+	activities *repositories.SchoolActivityRepository
+	classes    *repositories.ClassRepository
+	subjects   *repositories.SubjectRepository
+	teachers   *repositories.TeacherRepository
+	students   *repositories.StudentRepository
+	users      *repositories.UserRepository
+	years      *repositories.AcademicYearRepository
+	usage      ScheduleUsageChecker
+	imports    *scheduleImportStore
+	audit      AuditLogger
+	now        func() time.Time
 }
 
 // NewScheduleService membuat ScheduleService baru.
@@ -108,309 +111,34 @@ func NewScheduleService(db *gorm.DB, audit AuditLogger) *ScheduleService {
 	}
 	schedRepo := repositories.NewScheduleRepository(db)
 	return &ScheduleService{
-		db:        db,
-		schedules: schedRepo,
-		classes:   repositories.NewClassRepository(db),
-		subjects:  repositories.NewSubjectRepository(db),
-		teachers:  repositories.NewTeacherRepository(db),
-		students:  repositories.NewStudentRepository(db),
-		users:     repositories.NewUserRepository(db),
-		usage:     schedRepo,
-		imports:   newScheduleImportStore(),
-		audit:     audit,
-		now:       time.Now,
+		db:         db,
+		schedules:  schedRepo,
+		templates:  repositories.NewScheduleTemplateRepository(db),
+		holidays:   repositories.NewSchoolHolidayRepository(db),
+		activities: repositories.NewSchoolActivityRepository(db),
+		classes:    repositories.NewClassRepository(db),
+		subjects:   repositories.NewSubjectRepository(db),
+		teachers:   repositories.NewTeacherRepository(db),
+		students:   repositories.NewStudentRepository(db),
+		users:      repositories.NewUserRepository(db),
+		years:      repositories.NewAcademicYearRepository(db),
+		usage:      schedRepo,
+		imports:    newScheduleImportStore(),
+		audit:      audit,
+		now:        time.Now,
 	}
 }
 
-// GenerateTemplate menghasilkan file .xlsx template jadwal (F4.1) dengan header
-// baku dan 1 baris contoh.
+// GenerateTemplate membuat file Excel pola jadwal mingguan (F4.2).
 func (s *ScheduleService) GenerateTemplate(ctx context.Context) ([]byte, error) {
 	rows := [][]string{
 		scheduleTemplateHeaders,
-		{"2026-11-18", "07:00", "08:30", "X RPL 1", "MTK-10", "guru@sekolah.sch.id"},
+		{"Senin", "07:00", "08:30", "X RPL 1", "MTK-10", "guru@sekolah.sch.id"},
 	}
-	return utils.BuildXLSX("Template Jadwal", rows)
+	return utils.BuildXLSX("Pola Jadwal Mingguan", rows)
 }
 
-// PreviewImport membaca file .xlsx, memvalidasi header dan setiap baris tanpa
-// menyimpan ke DB, memisahkan ke valid_rows, skipped_rows, dan error_rows, lalu
-// menyimpan batch valid ke cache sementara dengan import_token (F4.2).
-func (s *ScheduleService) PreviewImport(ctx context.Context, actorID int64, fileBytes []byte) (*dto.ScheduleImportPreviewResponse, error) {
-	rows, err := utils.ReadXLSX(fileBytes)
-	if err != nil || len(rows) == 0 {
-		return nil, utils.ErrImportFileInvalid
-	}
-
-	if !isValidScheduleHeader(rows[0]) {
-		return nil, utils.ErrImportFileInvalid
-	}
-
-	validPreviews := make([]dto.ScheduleImportRowPreview, 0)
-	skippedPreviews := make([]dto.ScheduleImportRowPreview, 0)
-	errorPreviews := make([]dto.ScheduleImportRowPreview, 0)
-	modelsToInsert := make([]models.Schedule, 0)
-
-	type slotWindow struct {
-		date  string
-		start string
-		end   string
-		row   int
-	}
-	seenClassSlots := make(map[int64][]slotWindow)
-	seenTeacherSlots := make(map[int64][]slotWindow)
-
-	for idx := 1; idx < len(rows); idx++ {
-		rowNum := idx + 1
-		cells := padCells(rows[idx], 6)
-		if isBlankRow(cells) {
-			continue
-		}
-
-		rawDate := strings.TrimSpace(cells[0])
-		rawStart := strings.TrimSpace(cells[1])
-		rawEnd := strings.TrimSpace(cells[2])
-		rawClass := strings.TrimSpace(cells[3])
-		rawSubject := strings.ToUpper(strings.TrimSpace(cells[4]))
-		rawEmail := strings.ToLower(strings.TrimSpace(cells[5]))
-
-		preview := dto.ScheduleImportRowPreview{
-			RowNumber:    rowNum,
-			Date:         rawDate,
-			StartTime:    rawStart,
-			EndTime:      rawEnd,
-			ClassName:    rawClass,
-			SubjectCode:  rawSubject,
-			TeacherEmail: rawEmail,
-		}
-
-		var rowErrors []string
-
-		parsedDate, err := time.Parse(dateFormatYYYYMMDD, rawDate)
-		if err != nil {
-			rowErrors = append(rowErrors, "Format Tanggal harus YYYY-MM-DD")
-		}
-
-		normStart, startOK := normalizeTimeHHMM(rawStart)
-		if !startOK {
-			rowErrors = append(rowErrors, "Format Jam Mulai harus HH:MM")
-		} else {
-			preview.StartTime = normStart
-		}
-
-		normEnd, endOK := normalizeTimeHHMM(rawEnd)
-		if !endOK {
-			rowErrors = append(rowErrors, "Format Jam Selesai harus HH:MM")
-		} else {
-			preview.EndTime = normEnd
-		}
-
-		if startOK && endOK && normStart >= normEnd {
-			rowErrors = append(rowErrors, "Jam Mulai harus lebih awal dari Jam Selesai")
-		}
-
-		var classModel *models.Class
-		if rawClass == "" {
-			rowErrors = append(rowErrors, "Nama Kelas wajib diisi")
-		} else {
-			c, err := s.classes.FindActiveByName(rawClass)
-			if err != nil {
-				rowErrors = append(rowErrors, fmt.Sprintf("Kelas '%s' tidak ditemukan atau tidak aktif", rawClass))
-			} else {
-				classModel = c
-				preview.ClassID = c.ID
-			}
-		}
-
-		var subjectModel *models.Subject
-		if rawSubject == "" {
-			rowErrors = append(rowErrors, "Kode Mata Pelajaran wajib diisi")
-		} else {
-			subj, err := s.subjects.FindByCode(rawSubject)
-			if err != nil || !subj.IsActive {
-				rowErrors = append(rowErrors, fmt.Sprintf("Kode Mata Pelajaran '%s' tidak ditemukan atau tidak aktif", rawSubject))
-			} else {
-				subjectModel = subj
-				preview.SubjectID = subj.ID
-			}
-		}
-
-		var teacherModel *models.Teacher
-		if rawEmail == "" {
-			rowErrors = append(rowErrors, "Email Guru wajib diisi")
-		} else {
-			t, err := s.teachers.FindByUserEmail(rawEmail)
-			if err != nil || !t.User.IsActive {
-				rowErrors = append(rowErrors, fmt.Sprintf("Guru dengan email '%s' tidak ditemukan atau akun tidak aktif", rawEmail))
-			} else {
-				roles, rErr := s.users.GetRoles(t.UserID)
-				if rErr != nil || !hasRole(roles, models.RoleGuruMapel) {
-					rowErrors = append(rowErrors, fmt.Sprintf("Akun '%s' tidak memiliki role guru_mapel aktif", rawEmail))
-				} else {
-					teacherModel = t
-					preview.TeacherID = t.ID
-				}
-			}
-		}
-
-		if len(rowErrors) > 0 {
-			preview.Errors = rowErrors
-			errorPreviews = append(errorPreviews, preview)
-			continue
-		}
-
-		// Cek apakah kombinasi (class_id, date, start_time) sudah ada di DB -> skipped_rows.
-		existsSlot, err := s.schedules.ExistsClassSlot(classModel.ID, parsedDate, normStart, 0)
-		if err != nil {
-			return nil, utils.ErrInternal
-		}
-		if existsSlot {
-			preview.Reason = "Jadwal kelas pada tanggal dan jam mulai ini sudah ada di database (dilewati)"
-			skippedPreviews = append(skippedPreviews, preview)
-			continue
-		}
-
-		// Cek bentrok dengan jadwal lain di DB (overlap rentang jam kelas atau guru).
-		dbConflict, err := s.schedules.HasSlotConflict(classModel.ID, teacherModel.ID, parsedDate, normStart, normEnd, 0)
-		if err != nil {
-			return nil, utils.ErrInternal
-		}
-		if dbConflict {
-			preview.Errors = []string{"Slot waktu bertumpuk dengan jadwal kelas atau guru yang sudah ada di database"}
-			errorPreviews = append(errorPreviews, preview)
-			continue
-		}
-
-		// Cek bentrok di dalam file Excel yang sama.
-		dateStr := parsedDate.Format(dateFormatYYYYMMDD)
-		skipCurrentRow := false
-		for _, prev := range seenClassSlots[classModel.ID] {
-			if prev.date == dateStr && normStart < prev.end && normEnd > prev.start {
-				if normStart == prev.start {
-					preview.Reason = fmt.Sprintf("Duplikat slot kelas dengan baris %d di dalam file (dilewati)", prev.row)
-					skippedPreviews = append(skippedPreviews, preview)
-					skipCurrentRow = true
-					break
-				}
-				rowErrors = append(rowErrors, fmt.Sprintf("Jam kelas bertumpuk dengan baris %d di dalam file", prev.row))
-				break
-			}
-		}
-		if skipCurrentRow {
-			continue
-		}
-		for _, prev := range seenTeacherSlots[teacherModel.ID] {
-			if prev.date == dateStr && normStart < prev.end && normEnd > prev.start {
-				rowErrors = append(rowErrors, fmt.Sprintf("Guru mengajar di dua kelas pada waktu yang bertumpuk dengan baris %d", prev.row))
-				break
-			}
-		}
-		if len(rowErrors) > 0 {
-			preview.Errors = rowErrors
-			errorPreviews = append(errorPreviews, preview)
-			continue
-		}
-
-		seenClassSlots[classModel.ID] = append(seenClassSlots[classModel.ID], slotWindow{
-			date: dateStr, start: normStart, end: normEnd, row: rowNum,
-		})
-		seenTeacherSlots[teacherModel.ID] = append(seenTeacherSlots[teacherModel.ID], slotWindow{
-			date: dateStr, start: normStart, end: normEnd, row: rowNum,
-		})
-
-		validPreviews = append(validPreviews, preview)
-		actorCopy := actorID
-		modelsToInsert = append(modelsToInsert, models.Schedule{
-			ScheduleDate: parsedDate,
-			StartTime:    normStart,
-			EndTime:      normEnd,
-			ClassID:      classModel.ID,
-			SubjectID:    subjectModel.ID,
-			TeacherID:    teacherModel.ID,
-			ScheduleType: models.ScheduleTypeLesson,
-			CreatedBy:    &actorCopy,
-			Version:      1,
-		})
-	}
-
-	now := s.now()
-	expiresAt := now.Add(importPreviewHoldTTL)
-	token := uuid.NewString()
-
-	s.imports.put(token, cachedImportBatch{
-		ActorID:      actorID,
-		ExpiresAt:    expiresAt,
-		ValidRows:    modelsToInsert,
-		SkippedCount: int64(len(skippedPreviews)),
-	}, now)
-
-	totalRows := len(validPreviews) + len(skippedPreviews) + len(errorPreviews)
-	return &dto.ScheduleImportPreviewResponse{
-		ImportToken:  token,
-		ExpiresAt:    expiresAt,
-		TotalRows:    totalRows,
-		ValidCount:   len(validPreviews),
-		SkippedCount: len(skippedPreviews),
-		ErrorCount:   len(errorPreviews),
-		ValidRows:    validPreviews,
-		SkippedRows:  skippedPreviews,
-		ErrorRows:    errorPreviews,
-	}, nil
-}
-
-// ConfirmImport menyimpan hasil preview yang sudah divalidasi secara batch
-// dalam 1 transaksi DB dengan ON CONFLICT DO NOTHING (F4.2).
-func (s *ScheduleService) ConfirmImport(ctx context.Context, actorID int64, req dto.ScheduleImportConfirmRequest) (*dto.ScheduleImportConfirmResponse, error) {
-	now := s.now()
-	token := strings.TrimSpace(req.ImportToken)
-	batch, ok := s.imports.take(token, actorID, now)
-	if !ok {
-		return nil, utils.ErrImportNotValidated
-	}
-
-	var importedCount int64
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		txSchedules := s.schedules.WithTx(tx)
-		inserted, err := txSchedules.BatchInsertIgnoreConflict(batch.ValidRows)
-		if err != nil {
-			return err
-		}
-		importedCount = inserted
-
-		snapshot, err := marshalAuditSnapshot(map[string]interface{}{
-			"valid_rows":     len(batch.ValidRows),
-			"imported_count": importedCount,
-			"skipped_count":  batch.SkippedCount + (int64(len(batch.ValidRows)) - importedCount),
-		})
-		if err != nil {
-			return utils.ErrInternal
-		}
-		return s.audit.LogTx(ctx, tx, AuditEvent{
-			ActorID:    actorID,
-			TargetType: TargetTypeSchedule,
-			TargetID:   0,
-			Action:     ActionScheduleImported,
-			Snapshot:   snapshot,
-		})
-	})
-	if err != nil {
-		if appErr := asAppError(err); appErr != nil {
-			return nil, appErr
-		}
-		if mapped := mapScheduleWriteError(err); mapped != nil {
-			return nil, mapped
-		}
-		return nil, utils.ErrInternal
-	}
-
-	skippedTotal := batch.SkippedCount + (int64(len(batch.ValidRows)) - importedCount)
-	return &dto.ScheduleImportConfirmResponse{
-		ImportedCount: importedCount,
-		SkippedCount:  skippedTotal,
-	}, nil
-}
-
-// List mengambil daftar jadwal dengan filter rentang tanggal (default 1 minggu
-// berjalan) dan menerapkan server-side scoping ketat berdasarkan role (F4.3).
+// List mengambil daftar jadwal dengan pencarian, filter, dan metadata hari libur.
 func (s *ScheduleService) List(ctx context.Context, actorID int64, actorRoles []string, filter dto.ScheduleListFilter) (*dto.ScheduleListResponse, error) {
 	page, limit, err := normalizePageLimit(filter.Page, filter.Limit)
 	if err != nil {
@@ -452,12 +180,33 @@ func (s *ScheduleService) List(ctx context.Context, actorID int64, actorRoles []
 		respItems = append(respItems, toScheduleResponse(&items[i]))
 	}
 
-	return &dto.ScheduleListResponse{
+	holidayRows, err := s.holidays.FindActiveInRange(dateFrom, dateTo)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+	holidays := make([]dto.ScheduleHolidaySummary, 0, len(holidayRows))
+	for i := range holidayRows {
+		holidays = append(holidays, dto.ScheduleHolidaySummary{
+			ID:     holidayRows[i].ID,
+			Date:   holidayRows[i].Date.Format(dateFormatYYYYMMDD),
+			Name:   holidayRows[i].Name,
+			Source: holidayRows[i].Source,
+		})
+	}
+
+	resp := &dto.ScheduleListResponse{
 		Items:    respItems,
 		DateFrom: dateFrom.Format(dateFormatYYYYMMDD),
 		DateTo:   dateTo.Format(dateFormatYYYYMMDD),
+		Holidays: holidays,
 		Meta:     buildPaginationMeta(page, limit, total),
-	}, nil
+	}
+	if len(holidays) > 0 {
+		h := holidays[0]
+		resp.Holiday = &h
+		resp.IsHoliday = true
+	}
+	return resp, nil
 }
 
 // Get mengambil detail satu jadwal dengan validasi cakupan akses sesuai role (F4.3).
@@ -505,6 +254,10 @@ func (s *ScheduleService) Update(ctx context.Context, actorID, id int64, req dto
 			return utils.ErrStaleData
 		}
 
+		if locked.SchoolActivityID != nil || locked.ScheduleType == models.ScheduleTypeActivity {
+			return utils.ErrScheduleTypeNotSupported.WithMessage("Jadwal kegiatan dikelola melalui endpoint kegiatan sekolah")
+		}
+
 		if s.usage != nil {
 			inUse, err := s.usage.HasAnyDependentRecords(id)
 			if err != nil {
@@ -525,7 +278,6 @@ func (s *ScheduleService) Update(ctx context.Context, actorID, id int64, req dto
 		effectiveStart := normalizeTimeDB(locked.StartTime)
 		effectiveEnd := normalizeTimeDB(locked.EndTime)
 		effectiveClassID := locked.ClassID
-		effectiveSubjectID := locked.SubjectID
 		effectiveTeacherID := locked.TeacherID
 
 		updates := make(map[string]interface{})
@@ -537,7 +289,7 @@ func (s *ScheduleService) Update(ctx context.Context, actorID, id int64, req dto
 			}
 			effectiveDate = parsedDate
 			if !sameDate(parsedDate, locked.ScheduleDate) {
-				updates["schedule_date"] = parsedDate
+				updates["date"] = parsedDate
 			}
 		}
 
@@ -598,7 +350,6 @@ func (s *ScheduleService) Update(ctx context.Context, actorID, id int64, req dto
 			if *req.SubjectID != locked.SubjectID {
 				updates["subject_id"] = *req.SubjectID
 			}
-			effectiveSubjectID = *req.SubjectID
 		}
 
 		if req.TeacherID != nil {
@@ -624,7 +375,6 @@ func (s *ScheduleService) Update(ctx context.Context, actorID, id int64, req dto
 			}
 			effectiveTeacherID = *req.TeacherID
 		}
-		_ = effectiveSubjectID
 
 		if len(updates) == 0 {
 			return nil
@@ -652,10 +402,7 @@ func (s *ScheduleService) Update(ctx context.Context, actorID, id int64, req dto
 			return utils.ErrInternal
 		}
 		after := toScheduleResponse(updatedFull)
-		snapshot, err := marshalAuditSnapshot(map[string]interface{}{
-			"before": before,
-			"after":  after,
-		})
+		snapshot, err := marshalAuditSnapshot(map[string]interface{}{"before": before, "after": after})
 		if err != nil {
 			return utils.ErrInternal
 		}
@@ -680,201 +427,6 @@ func (s *ScheduleService) Update(ctx context.Context, actorID, id int64, req dto
 	return s.Get(ctx, actorID, []string{models.RoleAdmin}, id)
 }
 
-// ConvertToActivity mengubah jadwal pelajaran menjadi kegiatan (F4.6).
-// Wajib mengisi activity_name, mempertahankan teacher_id, dan menolak 409
-// SCHEDULE_ALREADY_ACTIVITY bila sudah berstatus kegiatan.
-func (s *ScheduleService) ConvertToActivity(ctx context.Context, actorID, id int64, req dto.ConvertScheduleToActivityRequest) (*dto.ScheduleResponse, error) {
-	if req.UpdatedAt == nil {
-		return nil, validationError("updated_at", utils.FieldRequired, "updated_at wajib diisi")
-	}
-
-	activityName := strings.TrimSpace(req.ActivityName)
-	if activityName == "" {
-		return nil, validationError("activity_name", utils.FieldRequired, "activity_name wajib diisi")
-	}
-	if len([]rune(activityName)) > 150 {
-		return nil, validationError("activity_name", utils.FieldTooLong, "activity_name maksimal 150 karakter")
-	}
-
-	now := s.now()
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		txSchedules := s.schedules.WithTx(tx)
-
-		locked, err := txSchedules.FindByIDForUpdate(id)
-		if err != nil {
-			if errors.Is(err, repositories.ErrNotFound) {
-				return utils.ErrScheduleNotFound
-			}
-			return utils.ErrInternal
-		}
-
-		if !sameTimestamp(*req.UpdatedAt, locked.UpdatedAt) {
-			return utils.ErrStaleData
-		}
-
-		if locked.ScheduleType == models.ScheduleTypeActivity {
-			return utils.ErrScheduleAlreadyActivity
-		}
-
-		if s.usage != nil {
-			inUse, err := s.usage.HasAnyDependentRecords(id)
-			if err != nil {
-				return utils.ErrInternal
-			}
-			if inUse {
-				return utils.ErrScheduleInUse
-			}
-		}
-
-		currentFull, err := txSchedules.FindByID(id)
-		if err != nil {
-			return utils.ErrInternal
-		}
-		before := toScheduleResponse(currentFull)
-
-		rows, err := txSchedules.Update(id, locked.UpdatedAt, map[string]interface{}{
-			"schedule_type": models.ScheduleTypeActivity,
-			"activity_name": activityName,
-			"updated_at":    now,
-		})
-		if err != nil {
-			return err
-		}
-		if rows == 0 {
-			return utils.ErrStaleData
-		}
-
-		updatedFull, err := txSchedules.FindByID(id)
-		if err != nil {
-			return utils.ErrInternal
-		}
-		after := toScheduleResponse(updatedFull)
-		snapshot, err := marshalAuditSnapshot(map[string]interface{}{
-			"before": before,
-			"after":  after,
-		})
-		if err != nil {
-			return utils.ErrInternal
-		}
-		return s.audit.LogTx(ctx, tx, AuditEvent{
-			ActorID:    actorID,
-			TargetType: TargetTypeSchedule,
-			TargetID:   id,
-			Action:     ActionScheduleConvertedToActivity,
-			Snapshot:   snapshot,
-		})
-	})
-	if err != nil {
-		if appErr := asAppError(err); appErr != nil {
-			return nil, appErr
-		}
-		return nil, utils.ErrInternal
-	}
-
-	return s.Get(ctx, actorID, []string{models.RoleAdmin}, id)
-}
-
-// RevertToLesson mengembalikan jadwal kegiatan menjadi pelajaran (F4.6).
-// Mengecek terlebih dahulu apakah sudah ada data peserta/absensi kegiatan
-// (Epic 8); jika sudah ada, ditolak 409 SCHEDULE_IN_USE.
-func (s *ScheduleService) RevertToLesson(ctx context.Context, actorID, id int64, req dto.RevertScheduleToLessonRequest) (*dto.ScheduleResponse, error) {
-	if req.UpdatedAt == nil {
-		return nil, validationError("updated_at", utils.FieldRequired, "updated_at wajib diisi")
-	}
-
-	now := s.now()
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		txSchedules := s.schedules.WithTx(tx)
-
-		locked, err := txSchedules.FindByIDForUpdate(id)
-		if err != nil {
-			if errors.Is(err, repositories.ErrNotFound) {
-				return utils.ErrScheduleNotFound
-			}
-			return utils.ErrInternal
-		}
-
-		if !sameTimestamp(*req.UpdatedAt, locked.UpdatedAt) {
-			return utils.ErrStaleData
-		}
-
-		if locked.ScheduleType != models.ScheduleTypeActivity {
-			return utils.ErrScheduleAlreadyLesson
-		}
-
-		if s.usage != nil {
-			used, err := s.usage.HasActivityAttendance(id)
-			if err != nil {
-				return utils.ErrInternal
-			}
-			if used {
-				return utils.ErrScheduleInUse.WithMessage("Jadwal kegiatan tidak dapat dikembalikan ke pelajaran karena sudah memiliki data peserta/absensi kegiatan")
-			}
-		}
-
-		updates := map[string]interface{}{
-			"schedule_type": models.ScheduleTypeLesson,
-			"activity_name": nil,
-			"updated_at":    now,
-		}
-		if req.SubjectID != nil && *req.SubjectID > 0 {
-			subj, err := s.subjects.WithTx(tx).FindByID(*req.SubjectID)
-			if err != nil {
-				if errors.Is(err, repositories.ErrNotFound) {
-					return utils.ErrSubjectNotFound
-				}
-				return utils.ErrInternal
-			}
-			if !subj.IsActive {
-				return validationError("subject_id", utils.FieldSubjectInactive, "Mata pelajaran harus berstatus aktif")
-			}
-			updates["subject_id"] = *req.SubjectID
-		}
-
-		currentFull, err := txSchedules.FindByID(id)
-		if err != nil {
-			return utils.ErrInternal
-		}
-		before := toScheduleResponse(currentFull)
-
-		rows, err := txSchedules.Update(id, locked.UpdatedAt, updates)
-		if err != nil {
-			return err
-		}
-		if rows == 0 {
-			return utils.ErrStaleData
-		}
-
-		updatedFull, err := txSchedules.FindByID(id)
-		if err != nil {
-			return utils.ErrInternal
-		}
-		after := toScheduleResponse(updatedFull)
-		snapshot, err := marshalAuditSnapshot(map[string]interface{}{
-			"before": before,
-			"after":  after,
-		})
-		if err != nil {
-			return utils.ErrInternal
-		}
-		return s.audit.LogTx(ctx, tx, AuditEvent{
-			ActorID:    actorID,
-			TargetType: TargetTypeSchedule,
-			TargetID:   id,
-			Action:     ActionScheduleRevertedToLesson,
-			Snapshot:   snapshot,
-		})
-	})
-	if err != nil {
-		if appErr := asAppError(err); appErr != nil {
-			return nil, appErr
-		}
-		return nil, utils.ErrInternal
-	}
-
-	return s.Get(ctx, actorID, []string{models.RoleAdmin}, id)
-}
-
 // Delete menghapus jadwal secara permanen (khusus Admin, F4.5). Jika jadwal
 // sudah memiliki data terkait (absensi/jurnal/kegiatan), ditolak 409 SCHEDULE_IN_USE.
 func (s *ScheduleService) Delete(ctx context.Context, actorID, id int64) error {
@@ -888,7 +440,10 @@ func (s *ScheduleService) Delete(ctx context.Context, actorID, id int64) error {
 			}
 			return utils.ErrInternal
 		}
-		_ = locked
+
+		if locked.SchoolActivityID != nil || locked.ScheduleType == models.ScheduleTypeActivity {
+			return utils.ErrScheduleTypeNotSupported.WithMessage("Jadwal kegiatan dihapus melalui endpoint kegiatan sekolah")
+		}
 
 		if s.usage != nil {
 			inUse, err := s.usage.HasAnyDependentRecords(id)
@@ -939,10 +494,7 @@ func (s *ScheduleService) Delete(ctx context.Context, actorID, id int64) error {
 	return nil
 }
 
-// applyRoleScoping menerapkan pembatasan cakupan jadwal berdasarkan role user:
-//   - Admin, Waka Kurikulum, Waka Kesiswaan: seluruh sekolah.
-//   - Guru Mapel: paksa filter hanya teacher_id miliknya (abaikan manipulasi query param).
-//   - Wali Kelas, Siswa Inti, Siswa: paksa filter hanya class_id kelasnya (tolak 403 bila meminta kelas lain).
+// applyRoleScoping menerapkan pembatasan cakupan jadwal berdasarkan role user.
 func (s *ScheduleService) applyRoleScoping(actorID int64, actorRoles []string, params *repositories.ScheduleListParams) error {
 	hasSchoolWide := false
 	hasGuru := false
@@ -1003,17 +555,18 @@ func (s *ScheduleService) applyRoleScoping(actorID int64, actorRoles []string, p
 
 	switch {
 	case hasGuru && !hasWali:
-		// Guru Mapel murni: paksa teacher_id miliknya, abaikan manipulasi query param.
 		if myTeacherID == nil {
 			params.DenyAll = true
 			return nil
+		}
+		if params.TeacherID != nil && *params.TeacherID != *myTeacherID {
+			return utils.ErrForbidden
 		}
 		params.TeacherID = myTeacherID
 		params.RestrictToTeacherID = myTeacherID
 		return nil
 
 	case hasWali && !hasGuru:
-		// Wali Kelas murni: hanya boleh akses kelasnya, tolak 403 bila meminta kelas lain.
 		if params.ClassID != nil && !containsInt64(myWaliClassIDs, *params.ClassID) {
 			return utils.ErrForbidden
 		}
@@ -1025,8 +578,6 @@ func (s *ScheduleService) applyRoleScoping(actorID int64, actorRoles []string, p
 		return nil
 
 	case hasGuru && hasWali:
-		// Multi-role Guru Mapel + Wali Kelas:
-		// - Jika memfilter class_id yang bukan kelas walinya, hanya izinkan jika tidak melanggar (atau jika memaksa kelas lain tanpa kaitan, tolak 403 bila bukan jadwal mengajarnya).
 		if params.ClassID != nil && !containsInt64(myWaliClassIDs, *params.ClassID) {
 			if myTeacherID == nil {
 				return utils.ErrForbidden
@@ -1107,7 +658,7 @@ func (s *ScheduleService) resolveDateRange(rawFrom, rawTo string) (time.Time, ti
 		now := s.now()
 		weekday := int(now.Weekday())
 		if weekday == 0 {
-			weekday = 7 // Minggu = hari ke-7
+			weekday = 7
 		}
 		monday := time.Date(now.Year(), now.Month(), now.Day()-(weekday-1), 0, 0, 0, 0, time.UTC)
 		sunday := monday.AddDate(0, 0, 6)
@@ -1147,17 +698,26 @@ func isValidScheduleHeader(header []string) bool {
 	if len(header) < 6 {
 		return false
 	}
-	expectedPrefixes := []string{
-		"tanggal",
-		"jam mulai",
-		"jam selesai",
-		"nama kelas",
-		"kode mata pelajaran",
-		"email guru",
+	expected := []struct {
+		prefixes []string
+	}{
+		{[]string{"hari"}},
+		{[]string{"jam mulai"}},
+		{[]string{"jam selesai"}},
+		{[]string{"nama kelas"}},
+		{[]string{"kode mapel", "kode mata pelajaran"}},
+		{[]string{"email guru"}},
 	}
-	for i, prefix := range expectedPrefixes {
+	for i, item := range expected {
 		cell := strings.ToLower(strings.TrimSpace(header[i]))
-		if !strings.HasPrefix(cell, prefix) {
+		ok := false
+		for _, prefix := range item.prefixes {
+			if strings.HasPrefix(cell, prefix) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
 			return false
 		}
 	}
@@ -1214,18 +774,13 @@ func toScheduleResponse(schedule *models.Schedule) dto.ScheduleResponse {
 		}
 	}
 
-	var subjectID *int64
 	var subjectSummary *dto.ScheduleSubjectSummary
-	if schedule.ScheduleType != models.ScheduleTypeActivity {
-		sid := schedule.SubjectID
-		subjectID = &sid
-		if schedule.Subject != nil && schedule.Subject.ID > 0 {
-			subjectSummary = &dto.ScheduleSubjectSummary{
-				ID:       schedule.Subject.ID,
-				Code:     schedule.Subject.Code,
-				Name:     schedule.Subject.Name,
-				IsActive: schedule.Subject.IsActive,
-			}
+	if schedule.Subject != nil && schedule.Subject.ID > 0 {
+		subjectSummary = &dto.ScheduleSubjectSummary{
+			ID:       schedule.Subject.ID,
+			Code:     schedule.Subject.Code,
+			Name:     schedule.Subject.Name,
+			IsActive: schedule.Subject.IsActive,
 		}
 	}
 
@@ -1241,22 +796,40 @@ func toScheduleResponse(schedule *models.Schedule) dto.ScheduleResponse {
 		}
 	}
 
+	var activity *dto.ScheduleActivitySummary
+	if schedule.SchoolActivity != nil {
+		activity = &dto.ScheduleActivitySummary{
+			ID:        schedule.SchoolActivity.ID,
+			Date:      schedule.SchoolActivity.Date.Format(dateFormatYYYYMMDD),
+			Name:      schedule.SchoolActivity.Name,
+			StartTime: normalizeTimeDB(schedule.SchoolActivity.StartTime),
+			EndTime:   normalizeTimeDB(schedule.SchoolActivity.EndTime),
+		}
+	}
+	activityName := schedule.ActivityName
+	if activityName == nil && activity != nil {
+		name := activity.Name
+		activityName = &name
+	}
+
 	return dto.ScheduleResponse{
-		ID:           schedule.ID,
-		Date:         schedule.ScheduleDate.Format(dateFormatYYYYMMDD),
-		StartTime:    normalizeTimeDB(schedule.StartTime),
-		EndTime:      normalizeTimeDB(schedule.EndTime),
-		ClassID:      schedule.ClassID,
-		Class:        classSummary,
-		SubjectID:    subjectID,
-		Subject:      subjectSummary,
-		TeacherID:    schedule.TeacherID,
-		Teacher:      teacherSummary,
-		Type:         schedule.ScheduleType,
-		ActivityName: schedule.ActivityName,
-		CreatedBy:    schedule.CreatedBy,
-		Version:      schedule.Version,
-		UpdatedAt:    schedule.UpdatedAt,
+		ID:               schedule.ID,
+		Date:             schedule.ScheduleDate.Format(dateFormatYYYYMMDD),
+		StartTime:        normalizeTimeDB(schedule.StartTime),
+		EndTime:          normalizeTimeDB(schedule.EndTime),
+		ClassID:          schedule.ClassID,
+		Class:            classSummary,
+		SubjectID:        schedule.SubjectID,
+		Subject:          subjectSummary,
+		TeacherID:        schedule.TeacherID,
+		Teacher:          teacherSummary,
+		Type:             schedule.ScheduleType,
+		TemplateID:       schedule.TemplateID,
+		SchoolActivityID: schedule.SchoolActivityID,
+		SchoolActivity:   activity,
+		ActivityName:     activityName,
+		CreatedBy:        schedule.CreatedBy,
+		UpdatedAt:        schedule.UpdatedAt,
 	}
 }
 
@@ -1265,7 +838,6 @@ func mapScheduleWriteError(err error) *utils.AppError {
 	if !errors.As(err, &pgErr) {
 		return nil
 	}
-	// 23505 = unique_violation, 23P01 = exclusion_violation (overlap slot)
 	if pgErr.Code == "23505" || pgErr.Code == "23P01" {
 		switch pgErr.ConstraintName {
 		case "uq_schedules_class_slot", "uq_schedules_teacher_slot", "ex_schedules_class_overlap", "ex_schedules_teacher_overlap":
@@ -1275,3 +847,6 @@ func mapScheduleWriteError(err error) *utils.AppError {
 	}
 	return nil
 }
+
+// ensure uuid is used even if future import implementations change.
+var _ = uuid.NewString

@@ -33,18 +33,20 @@ type UserRoleSummary struct {
 // UserAdminResponse adalah representasi user untuk endpoint Admin. Tidak pernah
 // memuat password_hash maupun google_id.
 type UserAdminResponse struct {
-	ID             int64             `json:"id"`
-	Name           string            `json:"name"`
-	Email          string            `json:"email"`
-	NISN           *string           `json:"nisn,omitempty"`
-	AvatarURL      *string           `json:"avatar_url,omitempty"`
-	IsActive       bool              `json:"is_active"`
-	InactiveReason *string           `json:"inactive_reason,omitempty"`
-	DeactivatedAt  *time.Time        `json:"deactivated_at,omitempty"`
-	ArchivedAt     *time.Time        `json:"archived_at,omitempty"`
-	CreatedAt      time.Time         `json:"created_at"`
-	UpdatedAt      time.Time         `json:"updated_at"`
-	Roles          []UserRoleSummary `json:"roles"`
+	ID                 int64             `json:"id"`
+	Name               string            `json:"name"`
+	Email              string            `json:"email"`
+	NISN               *string           `json:"nisn,omitempty"`
+	AvatarURL          *string           `json:"avatar_url,omitempty"`
+	IsActive           bool              `json:"is_active"`
+	InactiveReason     *string           `json:"inactive_reason,omitempty"`
+	DeactivationReason *string           `json:"deactivation_reason,omitempty"`
+	DeactivatedAt      *time.Time        `json:"deactivated_at,omitempty"`
+	Archived           bool              `json:"archived"`
+	ArchivedAt         *time.Time        `json:"archived_at,omitempty"`
+	CreatedAt          time.Time         `json:"created_at"`
+	UpdatedAt          time.Time         `json:"updated_at"`
+	Roles              []UserRoleSummary `json:"roles"`
 }
 
 // UserListResponse adalah payload GET /users.
@@ -65,8 +67,9 @@ type CreateUserRequest struct {
 // UpdateUserStatusRequest adalah payload PATCH /users/{id}/status. IsActive
 // memakai pointer agar false tetap terdeteksi sebagai nilai yang dikirim.
 type UpdateUserStatusRequest struct {
-	IsActive       *bool   `json:"is_active" binding:"required"`
-	InactiveReason *string `json:"inactive_reason"`
+	IsActive           *bool   `json:"is_active" binding:"required"`
+	InactiveReason     *string `json:"inactive_reason"`
+	DeactivationReason *string `json:"deactivation_reason"`
 }
 
 // UpdateUserRolesRequest adalah payload PUT /users/{id}/roles. Array kosong
@@ -81,5 +84,5 @@ type UpdateUserRolesRequest struct {
 type UpdateUserRequest struct {
 	Name      *string    `json:"name"`
 	Email     *string    `json:"email"`
-	UpdatedAt *time.Time `json:"updated_at" binding:"required"`
+	UpdatedAt *time.Time `json:"updated_at"`
 }

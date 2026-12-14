@@ -66,9 +66,9 @@ type StudentAttendanceResponse struct {
 	AcademicYearID int64                 `json:"academic_year_id"`
 	Status         string                `json:"status"`
 	Source         string                `json:"source"`
-	RecordedBy     int64                 `json:"recorded_by"`
+	CreatedBy      int64                 `json:"created_by"`
+	UpdatedBy      int64                 `json:"updated_by"`
 	Note           *string               `json:"note"`
-	Version        int                   `json:"version"`
 	UpdatedAt      time.Time             `json:"updated_at"`
 }
 
@@ -216,6 +216,7 @@ type ClassTodayLeaveSummaryResponse struct {
 type UploadPermissionLetterPayload struct {
 	StudentID       int64   `json:"student_id" form:"student_id"`
 	Type            string  `json:"type" form:"type"`
+	LetterDate      string  `json:"letter_date" form:"letter_date"`
 	EvidenceFileURL string  `json:"evidence_file_url" form:"evidence_file_url"`
 	Note            *string `json:"note" form:"note"`
 }
@@ -224,8 +225,10 @@ type UploadPermissionLetterPayload struct {
 type PermissionLetterResponse struct {
 	ID              int64           `json:"id"`
 	StudentID       int64           `json:"student_id"`
+	ClassID         int64           `json:"class_id"`
 	Student         *StudentSummary `json:"student,omitempty"`
 	Type            string          `json:"type"`
+	LetterDate      string          `json:"letter_date"`
 	UploadedBy      int64           `json:"uploaded_by"`
 	UploaderName    string          `json:"uploader_name,omitempty"`
 	EvidenceFileURL string          `json:"evidence_file_url"`
@@ -235,13 +238,14 @@ type PermissionLetterResponse struct {
 
 // PermissionLetterListFilter adalah filter untuk GET /permission-letters (F5.8).
 type PermissionLetterListFilter struct {
-	Page      int
-	Limit     int
-	DateFrom  string
-	DateTo    string
-	ClassID   *int64
-	StudentID *int64
-	Type      string
+	Page       int
+	Limit      int
+	LetterDate string
+	DateFrom   string
+	DateTo     string
+	ClassID    *int64
+	StudentID  *int64
+	Type       string
 }
 
 // PermissionLetterListResponse adalah daftar surat izin berhalaman (F5.8).
@@ -257,7 +261,6 @@ type AlphaWarningItem struct {
 	Student        *StudentSummary `json:"student,omitempty"`
 	AcademicYearID int64           `json:"academic_year_id"`
 	Threshold      int16           `json:"threshold"`
-	AlphaDays      int16           `json:"alpha_days"`
 	TriggeredAt    time.Time       `json:"triggered_at"`
 }
 

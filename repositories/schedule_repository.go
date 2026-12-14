@@ -53,10 +53,12 @@ func (r *ScheduleRepository) FindByID(id int64) (*models.Schedule, error) {
 		Preload("Class").
 		Preload("Subject").
 		Preload("Teacher.User").
+		Preload("SchoolActivity").
 		First(&schedule, "id = ?", id).Error
 	if err != nil {
 		return nil, translate(err)
 	}
+	hydrateScheduleActivity(&schedule)
 	return &schedule, nil
 }
 
@@ -71,12 +73,11 @@ func (r *ScheduleRepository) FindByIDForUpdate(id int64) (*models.Schedule, erro
 	return &schedule, nil
 }
 
-// ExistsClassSlot memeriksa apakah kombinasi (class_id, schedule_date, start_time)
-// sudah ada di database (dipakai untuk menentukan skipped_rows saat import).
+// ExistsClassSlot memeriksa apakah kombinasi (class_id, date, start_time) sudah ada.
 func (r *ScheduleRepository) ExistsClassSlot(classID int64, date time.Time, startTime string, excludeID int64) (bool, error) {
 	var count int64
 	query := r.db.Model(&models.Schedule{}).
-		Where("class_id = ? AND schedule_date = ? AND start_time = ?::time", classID, date.Format("2006-01-02"), startTime)
+		Where("class_id = ? AND date = ? AND start_time = ?::time", classID, date.Format("2006-01-02"), startTime)
 	if excludeID > 0 {
 		query = query.Where("id <> ?", excludeID)
 	}
@@ -90,7 +91,7 @@ func (r *ScheduleRepository) HasSlotConflict(classID, teacherID int64, date time
 	var count int64
 	dateStr := date.Format("2006-01-02")
 	query := r.db.Model(&models.Schedule{}).
-		Where("schedule_date = ?", dateStr).
+		Where("date = ?", dateStr).
 		Where("(class_id = ? OR teacher_id = ?)", classID, teacherID).
 		Where("start_time < ?::time AND end_time > ?::time", endTime, startTime)
 	if excludeID > 0 {
@@ -101,20 +102,24 @@ func (r *ScheduleRepository) HasSlotConflict(classID, teacherID int64, date time
 }
 
 // BatchInsertIgnoreConflict menyimpan baris-baris jadwal valid secara batch
-// dengan ON CONFLICT (class_id, schedule_date, start_time) DO NOTHING.
+// dengan ON CONFLICT DO NOTHING (unique slot maupun exclusion overlap).
 func (r *ScheduleRepository) BatchInsertIgnoreConflict(rows []models.Schedule) (int64, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	res := r.db.Omit(clause.Associations).Clauses(clause.OnConflict{
-		Columns: []clause.Column{
-			{Name: "class_id"},
-			{Name: "schedule_date"},
-			{Name: "start_time"},
-		},
-		DoNothing: true,
-	}).Create(&rows)
+	res := r.db.Omit(clause.Associations).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows)
 	return res.RowsAffected, res.Error
+}
+
+// ListExistingForExpansion mengambil jadwal kelas/guru pada rentang tanggal
+// untuk mendeteksi bentrok saat eager expansion tanpa query per baris.
+func (r *ScheduleRepository) ListExistingForExpansion(classID, teacherID int64, from, to time.Time) ([]models.Schedule, error) {
+	var rows []models.Schedule
+	err := r.db.
+		Where("date >= ? AND date <= ?", from.Format("2006-01-02"), to.Format("2006-01-02")).
+		Where("(class_id = ? OR teacher_id = ?)", classID, teacherID).
+		Find(&rows).Error
+	return rows, err
 }
 
 // List mengambil satu halaman jadwal sesuai filter dan scoping role.
@@ -125,7 +130,7 @@ func (r *ScheduleRepository) List(params ScheduleListParams) ([]models.Schedule,
 
 	applyFilters := func(db *gorm.DB) *gorm.DB {
 		query := db.Model(&models.Schedule{}).
-			Where("schedules.schedule_date >= ? AND schedules.schedule_date <= ?",
+			Where("schedules.date >= ? AND schedules.date <= ?",
 				params.DateFrom.Format("2006-01-02"),
 				params.DateTo.Format("2006-01-02"),
 			)
@@ -149,7 +154,7 @@ func (r *ScheduleRepository) List(params ScheduleListParams) ([]models.Schedule,
 			query = query.Where("schedules.subject_id = ?", *params.SubjectID)
 		}
 		if params.Type != "" {
-			query = query.Where("schedules.schedule_type = ?", params.Type)
+			query = query.Where("schedules.type = ?", params.Type)
 		}
 		return query
 	}
@@ -165,12 +170,16 @@ func (r *ScheduleRepository) List(params ScheduleListParams) ([]models.Schedule,
 		Preload("Class").
 		Preload("Subject").
 		Preload("Teacher.User").
-		Order("schedules.schedule_date ASC, schedules.start_time ASC, schedules.id ASC").
+		Preload("SchoolActivity").
+		Order("schedules.date ASC, schedules.start_time ASC, schedules.id ASC").
 		Offset(offset).
 		Limit(params.Limit).
 		Find(&items).Error
 	if err != nil {
 		return nil, 0, err
+	}
+	for i := range items {
+		hydrateScheduleActivity(&items[i])
 	}
 	return items, total, nil
 }
@@ -190,60 +199,174 @@ func (r *ScheduleRepository) Delete(id int64) (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
-// HasActivityAttendance memeriksa apakah jadwal kegiatan sudah memiliki data
-// peserta/absensi kegiatan dari Epic 8 (jika tabelnya sudah ada di DB).
-func (r *ScheduleRepository) HasActivityAttendance(scheduleID int64) (bool, error) {
-	return r.hasRowsInOptionalTables(scheduleID, []string{
-		"activity_attendances",
-		"activity_participants",
-		"attendance_sessions",
-	})
-}
+// dependentClause adalah daftar tabel yang memiliki FK RESTRICT ke schedules.id.
+// activity_attendances tidak memakai schedule_id pada skema aktual.
+const dependentClause = `(
+	EXISTS (SELECT 1 FROM student_attendances x WHERE x.schedule_id = s.id) OR
+	EXISTS (SELECT 1 FROM teacher_attendances x WHERE x.schedule_id = s.id) OR
+	EXISTS (SELECT 1 FROM teaching_journals x WHERE x.schedule_id = s.id) OR
+	EXISTS (SELECT 1 FROM journal_reminder_logs x WHERE x.schedule_id = s.id)
+)`
 
-// HasAnyDependentRecords memeriksa apakah jadwal sudah memiliki data terkait
-// (absensi siswa, kehadiran guru, jurnal mengajar, atau absensi kegiatan)
-// pada tabel-tabel Epic 5/6/7/8 bila tabel tersebut sudah tersedia di DB.
-func (r *ScheduleRepository) HasAnyDependentRecords(scheduleID int64) (bool, error) {
-	return r.hasRowsInOptionalTables(scheduleID, []string{
-		"attendance_sessions",
-		"student_attendances",
-		"student_attendance",
-		"teacher_attendances",
-		"teacher_attendance",
-		"teaching_journals",
-		"activity_attendances",
-		"activity_participants",
-	})
-}
-
-func (r *ScheduleRepository) hasRowsInOptionalTables(scheduleID int64, tables []string) (bool, error) {
-	for _, table := range tables {
-		var reg *string
-		if err := r.db.Raw("SELECT to_regclass(?)", "public."+table).Scan(&reg).Error; err != nil {
-			return false, err
-		}
-		if reg == nil || *reg == "" {
-			continue
-		}
-		var hasCol bool
-		if err := r.db.Raw(`
-			SELECT EXISTS (
-				SELECT 1 FROM information_schema.columns
-				WHERE table_schema = 'public' AND table_name = ? AND column_name = 'schedule_id'
-			)
-		`, table).Scan(&hasCol).Error; err != nil {
-			return false, err
-		}
-		if !hasCol {
-			continue
-		}
-		var exists bool
-		if err := r.db.Raw("SELECT EXISTS (SELECT 1 FROM "+table+" WHERE schedule_id = ?)", scheduleID).Scan(&exists).Error; err != nil {
-			return false, err
-		}
-		if exists {
-			return true, nil
-		}
+// DeleteUnusedByTemplate menghapus jadwal pelajaran hasil template pada
+// tanggal >= from yang belum memiliki transaksi absensi/jurnal.
+func (r *ScheduleRepository) DeleteUnusedByTemplate(templateID int64, from time.Time) (int64, error) {
+	var ids []int64
+	err := r.db.Raw(`
+		SELECT s.id FROM schedules s
+		WHERE s.template_id = ? AND s.type = ? AND s.date >= ?
+		  AND NOT `+dependentClause,
+		templateID, models.ScheduleTypeLesson, from.Format("2006-01-02"),
+	).Scan(&ids).Error
+	if err != nil || len(ids) == 0 {
+		return 0, err
 	}
-	return false, nil
+	res := r.db.Where("id IN ?", ids).Delete(&models.Schedule{})
+	return res.RowsAffected, res.Error
+}
+
+// DeleteUnusedLessonsByDate menghapus jadwal pelajaran pada satu tanggal yang
+// belum memiliki transaksi. Baris kegiatan sekolah tidak disentuh.
+func (r *ScheduleRepository) DeleteUnusedLessonsByDate(date time.Time) (int64, error) {
+	var ids []int64
+	err := r.db.Raw(`
+		SELECT s.id FROM schedules s
+		WHERE s.date = ? AND s.type = ?
+		  AND NOT `+dependentClause,
+		date.Format("2006-01-02"), models.ScheduleTypeLesson,
+	).Scan(&ids).Error
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	res := r.db.Where("id IN ?", ids).Delete(&models.Schedule{})
+	return res.RowsAffected, res.Error
+}
+
+// DeleteUnusedByDate menghapus jadwal pada tanggal tertentu sesuai filter tipe
+// dan kelas, hanya jika belum memiliki transaksi.
+func (r *ScheduleRepository) DeleteUnusedByDate(date time.Time, classID *int64, scheduleType string) (deleted, skipped int64, err error) {
+	base := r.db.Model(&models.Schedule{}).
+		Where("date = ?", date.Format("2006-01-02"))
+	if classID != nil {
+		base = base.Where("class_id = ?", *classID)
+	}
+	if scheduleType != "" {
+		base = base.Where("type = ?", scheduleType)
+	}
+
+	if err = base.Count(&skipped).Error; err != nil {
+		return 0, 0, err
+	}
+
+	raw := `
+		SELECT s.id FROM schedules s
+		WHERE s.date = ?`
+	args := []interface{}{date.Format("2006-01-02")}
+	if classID != nil {
+		raw += " AND s.class_id = ?"
+		args = append(args, *classID)
+	}
+	if scheduleType != "" {
+		raw += " AND s.type = ?"
+		args = append(args, scheduleType)
+	}
+	raw += " AND NOT " + dependentClause
+
+	var ids []int64
+	if err = r.db.Raw(raw, args...).Scan(&ids).Error; err != nil {
+		return 0, 0, err
+	}
+	if len(ids) == 0 {
+		return 0, skipped, nil
+	}
+	res := r.db.Where("id IN ?", ids).Delete(&models.Schedule{})
+	if res.Error != nil {
+		return 0, 0, res.Error
+	}
+	deleted = res.RowsAffected
+	return deleted, skipped - deleted, nil
+}
+
+// FindLessonSchedulesOverlappingForClasses mengambil jadwal pelajaran yang
+// beririsan dengan kegiatan pada tanggal dan kelas terpilih.
+func (r *ScheduleRepository) FindLessonSchedulesOverlappingForClasses(date time.Time, classIDs []int64, startTime, endTime string, forUpdate bool) ([]models.Schedule, error) {
+	if len(classIDs) == 0 {
+		return []models.Schedule{}, nil
+	}
+	query := r.db.
+		Where("date = ? AND class_id IN ? AND type = ?", date.Format("2006-01-02"), classIDs, models.ScheduleTypeLesson).
+		Where("start_time < ?::time AND end_time > ?::time", endTime, startTime)
+	if forUpdate {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	var rows []models.Schedule
+	err := query.Order("class_id ASC, start_time ASC, id ASC").Find(&rows).Error
+	return rows, err
+}
+
+// ConvertSchedulesToActivity menandai baris jadwal sebagai kegiatan tanpa
+// mengubah subject_id/teacher_id.
+func (r *ScheduleRepository) ConvertSchedulesToActivity(ids []int64, activityID int64) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	res := r.db.Model(&models.Schedule{}).
+		Where("id IN ?", ids).
+		Updates(map[string]interface{}{
+			"type":               models.ScheduleTypeActivity,
+			"school_activity_id": activityID,
+		})
+	return res.RowsAffected, res.Error
+}
+
+// RevertActivitySchedules mengembalikan jadwal kegiatan menjadi pelajaran dan
+// melepas school_activity_id.
+func (r *ScheduleRepository) RevertActivitySchedules(activityID int64) (int64, error) {
+	res := r.db.Model(&models.Schedule{}).
+		Where("school_activity_id = ?", activityID).
+		Updates(map[string]interface{}{
+			"type":               models.ScheduleTypeLesson,
+			"school_activity_id": nil,
+		})
+	return res.RowsAffected, res.Error
+}
+
+// HasAnyDependentRecords memeriksa transaksi absensi/jurnal pada satu jadwal.
+func (r *ScheduleRepository) HasAnyDependentRecords(scheduleID int64) (bool, error) {
+	var exists bool
+	err := r.db.Raw(`
+		SELECT
+			EXISTS (SELECT 1 FROM student_attendances WHERE schedule_id = ?) OR
+			EXISTS (SELECT 1 FROM teacher_attendances WHERE schedule_id = ?) OR
+			EXISTS (SELECT 1 FROM teaching_journals WHERE schedule_id = ?) OR
+			EXISTS (SELECT 1 FROM journal_reminder_logs WHERE schedule_id = ?) OR
+			EXISTS (
+				SELECT 1 FROM activity_attendances aa
+				JOIN schedules s ON s.school_activity_id = aa.school_activity_id
+				WHERE s.id = ?
+			)
+	`, scheduleID, scheduleID, scheduleID, scheduleID, scheduleID).Scan(&exists).Error
+	return exists, err
+}
+
+// HasActivityAttendance memeriksa apakah kegiatan dari jadwal ini sudah memiliki
+// absensi kegiatan (skema aktual: activity_attendances.school_activity_id).
+func (r *ScheduleRepository) HasActivityAttendance(scheduleID int64) (bool, error) {
+	var exists bool
+	err := r.db.Raw(`
+		SELECT EXISTS (
+			SELECT 1 FROM activity_attendances aa
+			JOIN schedules s ON s.school_activity_id = aa.school_activity_id
+			WHERE s.id = ?
+		)
+	`, scheduleID).Scan(&exists).Error
+	return exists, err
+}
+
+func hydrateScheduleActivity(schedule *models.Schedule) {
+	if schedule == nil || schedule.SchoolActivity == nil {
+		return
+	}
+	name := schedule.SchoolActivity.Name
+	schedule.ActivityName = &name
 }

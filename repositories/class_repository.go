@@ -19,6 +19,7 @@ type ClassListParams struct {
 	AcademicYearID *int64
 	GradeLevel     *int16
 	IsActive       *bool
+	RestrictIDs    *[]int64
 }
 
 // ClassRepository menangani query tabel classes (Epic 3 F3.3).
@@ -115,6 +116,13 @@ func (r *ClassRepository) List(params ClassListParams) ([]models.Class, int64, e
 		}
 		if params.IsActive != nil {
 			query = query.Where("classes.is_active = ?", *params.IsActive)
+		}
+		if params.RestrictIDs != nil {
+			if len(*params.RestrictIDs) == 0 {
+				query = query.Where("1 = 0")
+			} else {
+				query = query.Where("classes.id IN ?", *params.RestrictIDs)
+			}
 		}
 		return query
 	}

@@ -37,6 +37,15 @@ func (r *SessionRepository) FindByTokenHash(hash string) (*models.Session, error
 	return &session, nil
 }
 
+// FindByID mencari sesi berdasarkan primary key.
+func (r *SessionRepository) FindByID(id int64) (*models.Session, error) {
+	var session models.Session
+	if err := r.db.First(&session, "id = ?", id).Error; err != nil {
+		return nil, translate(err)
+	}
+	return &session, nil
+}
+
 // Revoke menandai satu sesi tercabut (soft revoke).
 func (r *SessionRepository) Revoke(id int64, at time.Time) error {
 	return r.db.Model(&models.Session{}).
@@ -45,11 +54,23 @@ func (r *SessionRepository) Revoke(id int64, at time.Time) error {
 }
 
 // RevokeAllForUser mencabut seluruh sesi aktif milik user (force logout semua
-// device). Dipakai saat ganti/reset password.
+// device). Dipakai saat reset password atau deaktivasi akun.
 func (r *SessionRepository) RevokeAllForUser(userID int64, at time.Time) (int64, error) {
 	res := r.db.Model(&models.Session{}).
 		Where("user_id = ? AND revoked_at IS NULL", userID).
 		Update("revoked_at", at)
+	return res.RowsAffected, res.Error
+}
+
+// RevokeOtherSessionsForUser mencabut seluruh sesi milik user KECUALI sesi
+// yang sedang aktif saat ini (F1.4 ganti password).
+func (r *SessionRepository) RevokeOtherSessionsForUser(userID, currentSessionID int64, at time.Time) (int64, error) {
+	query := r.db.Model(&models.Session{}).
+		Where("user_id = ? AND revoked_at IS NULL", userID)
+	if currentSessionID > 0 {
+		query = query.Where("id <> ?", currentSessionID)
+	}
+	res := query.Update("revoked_at", at)
 	return res.RowsAffected, res.Error
 }
 

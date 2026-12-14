@@ -185,18 +185,24 @@ func (s *StudentService) Update(ctx context.Context, actorID, id int64, req dto.
 					return utils.ErrConflict.WithField("nisn", utils.FieldNISNTaken, "NISN sudah terdaftar")
 				}
 				studentUpdates["nisn"] = nisn
-				userUpdates["nisn"] = nisn
 			}
 		}
 
+		classChanged := false
 		if req.UnassignClass {
 			if locked.ClassID != nil {
 				studentUpdates["class_id"] = nil
+				studentUpdates["class_unassigned_at"] = now
+				studentUpdates["siswa_inti_position"] = nil
+				classChanged = true
 			}
 		} else if req.ClassID != nil {
 			if *req.ClassID <= 0 {
 				if locked.ClassID != nil {
 					studentUpdates["class_id"] = nil
+					studentUpdates["class_unassigned_at"] = now
+					studentUpdates["siswa_inti_position"] = nil
+					classChanged = true
 				}
 			} else {
 				targetClass, err := txClasses.FindByID(*req.ClassID)
@@ -211,7 +217,19 @@ func (s *StudentService) Update(ctx context.Context, actorID, id int64, req dto.
 				}
 				if locked.ClassID == nil || *locked.ClassID != *req.ClassID {
 					studentUpdates["class_id"] = *req.ClassID
+					studentUpdates["class_unassigned_at"] = nil
+					studentUpdates["siswa_inti_position"] = nil
+					classChanged = true
 				}
+			}
+		}
+
+		if classChanged {
+			if err := tx.Exec(
+				"DELETE FROM user_roles WHERE user_id = ? AND role_id = (SELECT id FROM roles WHERE name = 'siswa_inti')",
+				locked.UserID,
+			).Error; err != nil {
+				return utils.ErrInternal
 			}
 		}
 
@@ -305,19 +323,21 @@ func toStudentResponse(student *models.Student) dto.StudentResponse {
 		}
 	}
 	return dto.StudentResponse{
-		ID:             student.ID,
-		UserID:         student.UserID,
-		Name:           student.User.Name,
-		Email:          student.User.Email,
-		AvatarURL:      student.User.AvatarURL,
-		NISN:           student.NISN,
-		ClassID:        student.ClassID,
-		Class:          classSummary,
-		IsActive:       student.User.IsActive,
-		InactiveReason: student.User.InactiveReason,
-		DeactivatedAt:  student.User.DeactivatedAt,
-		ArchivedAt:     student.User.ArchivedAt,
-		UpdatedAt:      student.UpdatedAt,
+		ID:                student.ID,
+		UserID:            student.UserID,
+		Name:              student.User.Name,
+		Email:             student.User.Email,
+		AvatarURL:         student.User.AvatarURL,
+		NISN:              student.NISN,
+		ClassID:           student.ClassID,
+		Class:             classSummary,
+		SiswaIntiPosition: student.SiswaIntiPosition,
+		ClassUnassignedAt: student.ClassUnassignedAt,
+		IsActive:          student.User.IsActive,
+		InactiveReason:    student.User.InactiveReason,
+		DeactivatedAt:     student.User.DeactivatedAt,
+		ArchivedAt:        student.User.ArchivedAt,
+		UpdatedAt:         student.UpdatedAt,
 	}
 }
 

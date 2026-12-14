@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -31,13 +32,17 @@ func (h *AcademicYearController) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+	semester, ok := parseOptionalSemesterQuery(c)
+	if !ok {
+		return
+	}
 
 	result, err := h.years.List(c.Request.Context(), dto.AcademicYearListFilter{
-		Page:           page,
-		Limit:          limit,
-		Q:              strings.TrimSpace(c.Query("q")),
-		IsActive:       isActive,
-		ActiveSemester: strings.TrimSpace(c.Query("active_semester")),
+		Page:     page,
+		Limit:    limit,
+		Q:        strings.TrimSpace(c.Query("q")),
+		IsActive: isActive,
+		Semester: semester,
 	})
 	if err != nil {
 		c.Error(err)
@@ -151,6 +156,25 @@ func parsePageAndLimit(c *gin.Context) (int, int, bool) {
 		return 0, 0, false
 	}
 	return page, limit, true
+}
+
+// parseOptionalSemesterQuery membaca filter semester 1/2.
+func parseOptionalSemesterQuery(c *gin.Context) (*int16, bool) {
+	raw := strings.TrimSpace(c.Query("semester"))
+	if raw == "" {
+		return nil, true
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || (value != 1 && value != 2) {
+		c.Error(utils.NewValidationError([]utils.FieldError{{
+			Field:   "semester",
+			Code:    utils.FieldInvalidSemester,
+			Message: "semester harus 1 atau 2",
+		}}))
+		return nil, false
+	}
+	semester := int16(value)
+	return &semester, true
 }
 
 // parseOptionalActiveFilter membaca filter aktif dari query `is_active`

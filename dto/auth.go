@@ -41,6 +41,20 @@ type UserResponse struct {
 	Roles     []string `json:"roles"`
 }
 
+// AuthStudentSummary adalah ringkasan profil siswa pada GET /auth/me (F1.7).
+type AuthStudentSummary struct {
+	NISN              string  `json:"nisn"`
+	ClassID           *int64  `json:"class_id"`
+	SiswaIntiPosition *string `json:"siswa_inti_position"`
+}
+
+// AuthMeResponse adalah profil lengkap user terautentikasi beserta seluruh role
+// dan ringkasan students bila akun memiliki role siswa (F1.7).
+type AuthMeResponse struct {
+	UserResponse
+	Student *AuthStudentSummary `json:"student,omitempty"`
+}
+
 // AuthResponse dikembalikan saat login/refresh berhasil.
 type AuthResponse struct {
 	User         UserResponse `json:"user"`

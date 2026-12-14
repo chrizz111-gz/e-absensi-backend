@@ -29,13 +29,13 @@ const (
 )
 
 // AlphaWarningLog merepresentasikan log pemicu peringatan akumulasi hari Alpha
-// pada ambang batas 3, 5, atau 9 hari per tahun ajaran (Epic 5 F5.10, 023).
+// pada ambang batas 3, 5, atau 9 hari per tahun ajaran (Epic 5 F5.10, Revisi 6).
+// UNIQUE(student_id, academic_year_id, threshold) mencegah re-trigger.
 type AlphaWarningLog struct {
 	ID             int64     `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
 	StudentID      int64     `gorm:"column:student_id;not null" json:"student_id"`
 	AcademicYearID int64     `gorm:"column:academic_year_id;not null" json:"academic_year_id"`
 	Threshold      int16     `gorm:"column:threshold;not null" json:"threshold"`
-	AlphaDays      int16     `gorm:"column:alpha_days;not null" json:"alpha_days"`
 	TriggeredAt    time.Time `gorm:"column:triggered_at;not null;autoCreateTime" json:"triggered_at"`
 
 	Student Student `gorm:"foreignKey:StudentID;references:ID" json:"student,omitempty"`

@@ -15,11 +15,11 @@ import (
 	"e-absensi-backend/utils"
 )
 
-// validInactiveReasons adalah nilai enum pada constraint ck_users_inactive_reason.
+// validInactiveReasons adalah nilai enum yang diizinkan untuk input manual Admin (F2.4).
 var validInactiveReasons = map[string]bool{
-	"graduated":   true,
-	"transferred": true,
-	"other":       true,
+	"graduated":    true,
+	"transferred":  true,
+	"manual_admin": true,
 }
 
 // UserService menangani CRUD user dan role assignment Epic 2 Fase 3.
@@ -97,10 +97,15 @@ func (s *UserService) List(ctx context.Context, filter dto.UserListFilter) (*dto
 	if err != nil {
 		return nil, utils.ErrInternal
 	}
+	nisnByUser := s.loadStudentNISNs(ids)
 
 	items := make([]dto.UserAdminResponse, 0, len(users))
 	for _, user := range users {
-		items = append(items, toUserAdminResponse(&user, rolesByUser[user.ID]))
+		u := user
+		if nisn, ok := nisnByUser[u.ID]; ok {
+			u.NISN = &nisn
+		}
+		items = append(items, toUserAdminResponse(&u, rolesByUser[u.ID]))
 	}
 
 	totalPages := 0
@@ -131,6 +136,9 @@ func (s *UserService) Get(ctx context.Context, userID int64) (*dto.UserAdminResp
 	roles, err := s.users.GetRoles(userID)
 	if err != nil {
 		return nil, utils.ErrInternal
+	}
+	if nisn, ok := s.loadStudentNISNs([]int64{userID})[userID]; ok {
+		user.NISN = &nisn
 	}
 	resp := toUserAdminResponse(user, roles)
 	return &resp, nil
@@ -212,15 +220,17 @@ func (s *UserService) SetStatus(ctx context.Context, actorID, targetID int64, re
 	}
 
 	reason := ""
-	if req.InactiveReason != nil {
+	if req.DeactivationReason != nil {
+		reason = strings.ToLower(strings.TrimSpace(*req.DeactivationReason))
+	} else if req.InactiveReason != nil {
 		reason = strings.ToLower(strings.TrimSpace(*req.InactiveReason))
 	}
 	if !*req.IsActive {
 		if reason == "" {
-			return nil, validationError("inactive_reason", utils.FieldRequired, "inactive_reason wajib diisi saat menonaktifkan akun")
+			return nil, validationError("deactivation_reason", utils.FieldRequired, "deactivation_reason wajib diisi saat menonaktifkan akun")
 		}
 		if !validInactiveReasons[reason] {
-			return nil, validationError("inactive_reason", utils.FieldInvalidReason, "inactive_reason harus graduated, transferred, atau other")
+			return nil, validationError("deactivation_reason", utils.FieldInvalidReason, "deactivation_reason harus graduated, transferred, atau manual_admin")
 		}
 	}
 
@@ -253,18 +263,33 @@ func (s *UserService) SetStatus(ctx context.Context, actorID, targetID int64, re
 		if !*req.IsActive && reason == "graduated" && !isStudent(roles) {
 			return validationError("inactive_reason", utils.FieldInvalidReason, "Alasan Lulus hanya untuk akun siswa")
 		}
+		if reason == "other" {
+			reason = "manual_admin"
+		}
 
 		if *req.IsActive {
 			if err := txUsers.UpdateStatus(targetID, map[string]interface{}{
 				"is_active":             true,
-				"inactive_reason":       nil,
+				"deactivation_reason":   nil,
 				"deactivated_at":        nil,
+				"archived":              false,
 				"archived_at":           nil,
 				"failed_login_attempts": 0,
 				"failed_login_at":       nil,
 				"locked_until":          nil,
 			}); err != nil {
 				return utils.ErrInternal
+			}
+
+			// F2.4: Saat akun siswa diaktifkan kembali, reset students.class_unassigned_at = NOW() bila class_id IS NULL.
+			if isStudent(roles) {
+				if err := tx.WithContext(ctx).Exec(`
+					UPDATE students
+					SET class_unassigned_at = ?
+					WHERE user_id = ? AND class_id IS NULL
+				`, now, targetID).Error; err != nil {
+					return utils.ErrInternal
+				}
 			}
 
 			updated, err := txUsers.FindByID(targetID)
@@ -288,10 +313,11 @@ func (s *UserService) SetStatus(ctx context.Context, actorID, targetID int64, re
 		}
 
 		if err := txUsers.UpdateStatus(targetID, map[string]interface{}{
-			"is_active":       false,
-			"inactive_reason": reason,
-			"deactivated_at":  now,
-			"archived_at":     nil,
+			"is_active":           false,
+			"deactivation_reason": reason,
+			"deactivated_at":      now,
+			"archived":            false,
+			"archived_at":         nil,
 		}); err != nil {
 			return utils.ErrInternal
 		}
@@ -386,6 +412,25 @@ func (s *UserService) ReplaceRoles(ctx context.Context, actorID, targetID int64,
 			return utils.ErrLastAdmin
 		}
 
+		added, removed := diffRoleNames(currentAssignable, requestedRoles)
+		for _, rName := range removed {
+			if rName == models.RoleGuruMapel {
+				var activeSchedules int64
+				today := s.now().In(jakartaLocation()).Format("2006-01-02")
+				if err := tx.Table("schedules s").
+					Joins("JOIN teachers t ON t.id = s.teacher_id").
+					Joins("JOIN classes c ON c.id = s.class_id").
+					Joins("JOIN academic_years ay ON ay.id = c.academic_year_id").
+					Where("t.user_id = ? AND ay.is_active = true AND s.date >= ?", targetID, today).
+					Count(&activeSchedules).Error; err != nil {
+					return utils.ErrInternal
+				}
+				if activeSchedules > 0 {
+					return utils.ErrRoleInUseActiveSchedule
+				}
+			}
+		}
+
 		if err := txUsers.DeleteAssignableRoles(targetID); err != nil {
 			return utils.ErrInternal
 		}
@@ -394,8 +439,6 @@ func (s *UserService) ReplaceRoles(ctx context.Context, actorID, targetID int64,
 		if err := txUsers.AssignRoles(targetID, requestedIDs); err != nil {
 			return utils.ErrInternal
 		}
-
-		added, removed := diffRoleNames(currentAssignable, requestedRoles)
 		snapshot, err := auditRolesSnapshot(target, currentRoles, finalRoles)
 		if err != nil {
 			return utils.ErrInternal
@@ -453,10 +496,7 @@ func (s *UserService) Update(ctx context.Context, actorID, targetID int64, req d
 			return utils.ErrAccountTypeNotEditable.WithField("id", utils.FieldAccountTypeNotEditable, "Data akun siswa dikelola di Data Master Siswa")
 		}
 
-		if req.UpdatedAt == nil {
-			return validationError("updated_at", utils.FieldRequired, "updated_at wajib diisi")
-		}
-		if !sameTimestamp(*req.UpdatedAt, user.UpdatedAt) {
+		if req.UpdatedAt != nil && !sameTimestamp(*req.UpdatedAt, user.UpdatedAt) {
 			return utils.ErrStaleData
 		}
 
@@ -575,6 +615,14 @@ func (s *UserService) Delete(ctx context.Context, actorID, targetID int64) error
 			Action:   ActionAccountDeleted,
 			Snapshot: snapshot,
 		}); err != nil {
+			return err
+		}
+
+		// Bersihkan profil guru jika tidak memiliki riwayat jadwal/jurnal/kehadiran (F2.6/F3.2).
+		if err := tx.Exec("DELETE FROM teacher_subjects WHERE teacher_id IN (SELECT id FROM teachers WHERE user_id = ?)", targetID).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec("DELETE FROM teachers WHERE user_id = ?", targetID).Error; err != nil {
 			return err
 		}
 
@@ -815,6 +863,23 @@ func countActiveAdmins(admins []repositories.AdminLock) int {
 
 // toUserAdminResponse memetakan model ke DTO admin yang tidak membocorkan
 // password_hash/google_id.
+func (s *UserService) loadStudentNISNs(userIDs []int64) map[int64]string {
+	out := make(map[int64]string)
+	if len(userIDs) == 0 {
+		return out
+	}
+	var rows []struct {
+		UserID int64  `gorm:"column:user_id"`
+		NISN   string `gorm:"column:nisn"`
+	}
+	if err := s.db.Table("students").Select("user_id, nisn").Where("user_id IN ?", userIDs).Scan(&rows).Error; err == nil {
+		for _, r := range rows {
+			out[r.UserID] = r.NISN
+		}
+	}
+	return out
+}
+
 func toUserAdminResponse(user *models.User, roles []models.Role) dto.UserAdminResponse {
 	roleItems := make([]dto.UserRoleSummary, 0, len(roles))
 	for _, role := range roles {
@@ -828,17 +893,19 @@ func toUserAdminResponse(user *models.User, roles []models.Role) dto.UserAdminRe
 		})
 	}
 	return dto.UserAdminResponse{
-		ID:             user.ID,
-		Name:           user.Name,
-		Email:          user.Email,
-		NISN:           user.NISN,
-		AvatarURL:      user.AvatarURL,
-		IsActive:       user.IsActive,
-		InactiveReason: user.InactiveReason,
-		DeactivatedAt:  user.DeactivatedAt,
-		ArchivedAt:     user.ArchivedAt,
-		CreatedAt:      user.CreatedAt,
-		UpdatedAt:      user.UpdatedAt,
-		Roles:          roleItems,
+		ID:                 user.ID,
+		Name:               user.Name,
+		Email:              user.Email,
+		NISN:               user.NISN,
+		AvatarURL:          user.AvatarURL,
+		IsActive:           user.IsActive,
+		InactiveReason:     user.InactiveReason,
+		DeactivationReason: user.InactiveReason,
+		DeactivatedAt:      user.DeactivatedAt,
+		Archived:           user.Archived,
+		ArchivedAt:         user.ArchivedAt,
+		CreatedAt:          user.CreatedAt,
+		UpdatedAt:          user.UpdatedAt,
+		Roles:              roleItems,
 	}
 }

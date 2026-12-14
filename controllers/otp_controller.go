@@ -76,12 +76,13 @@ func (h *OTPController) ConfirmChangePassword(c *gin.Context) {
 		return
 	}
 
-	if err := h.passwords.ConfirmChangePassword(c.Request.Context(), userID, req.ResetToken, req.NewPassword); err != nil {
+	currentSessionID := middlewares.CurrentSessionID(c)
+	if err := h.passwords.ConfirmChangePassword(c.Request.Context(), userID, currentSessionID, req.ResetToken, req.NewPassword); err != nil {
 		c.Error(err)
 		return
 	}
 
-	utils.SuccessResponse(c, http.StatusOK, utils.CodePasswordChanged, "Password berhasil diubah. Semua sesi dihentikan, silakan login ulang.", nil)
+	utils.SuccessResponse(c, http.StatusOK, utils.CodePasswordChanged, "Password berhasil diubah. Sesi pada perangkat lain telah dihentikan.", nil)
 }
 
 // RequestResetPasswordOTP menangani POST forgot-password & /resend (F1.5/F1.6). Publik.

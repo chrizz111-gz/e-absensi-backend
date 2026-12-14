@@ -45,7 +45,35 @@ func (ctrl *TeacherAttendanceController) GenerateQR(c *gin.Context) {
 		c.Error(err)
 		return
 	}
-	utils.SuccessResponse(c, http.StatusOK, utils.CodeSuccess, "QR Code dan kode cadangan kehadiran guru berhasil dibuat", resp)
+	utils.SuccessResponse(c, http.StatusCreated, utils.CodeCreated, "QR Code dan kode cadangan kehadiran guru berhasil dibuat", resp)
+}
+
+// GetActiveScheduleForQR menangani GET /api/v1/teacher-attendance/qr/active-schedule (F6.1).
+func (ctrl *TeacherAttendanceController) GetActiveScheduleForQR(c *gin.Context) {
+	actorID, ok := currentActorID(c)
+	if !ok {
+		return
+	}
+	actorRoles, _ := middlewares.CurrentRoles(c)
+
+	scheduleID, ok := parseOptionalInt64Query(c, "schedule_id")
+	if !ok {
+		return
+	}
+	classID, ok := parseOptionalInt64Query(c, "class_id")
+	if !ok {
+		return
+	}
+
+	resp, err := ctrl.service.GetActiveScheduleForQR(c.Request.Context(), actorID, actorRoles, dto.GenerateTeacherQRRequest{
+		ScheduleID: scheduleID,
+		ClassID:    classID,
+	})
+	if err != nil {
+		c.Error(err)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, utils.CodeSuccess, "Info jadwal aktif untuk QR berhasil dimuat", resp)
 }
 
 // Confirm menangani POST /api/v1/teacher-attendance/confirm (F6.2).
@@ -67,6 +95,28 @@ func (ctrl *TeacherAttendanceController) Confirm(c *gin.Context) {
 		return
 	}
 	utils.SuccessResponse(c, http.StatusOK, utils.CodeSuccess, "Kehadiran guru berhasil dikonfirmasi", resp)
+}
+
+// CreateManual menangani POST /api/v1/teacher-attendance/manual (F6.4).
+func (ctrl *TeacherAttendanceController) CreateManual(c *gin.Context) {
+	actorID, ok := currentActorID(c)
+	if !ok {
+		return
+	}
+	actorRoles, _ := middlewares.CurrentRoles(c)
+
+	var req dto.CreateManualTeacherAttendanceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(utils.NewValidationError(utils.FormatValidationErrors(err)))
+		return
+	}
+
+	resp, err := ctrl.service.CreateManual(c.Request.Context(), actorID, actorRoles, req)
+	if err != nil {
+		c.Error(err)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusCreated, utils.CodeCreated, "Kehadiran guru berhasil dicatat secara manual", resp)
 }
 
 // List menangani GET /api/v1/teacher-attendance (F6.4).

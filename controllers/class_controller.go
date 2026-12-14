@@ -54,7 +54,10 @@ func (h *ClassController) List(c *gin.Context) {
 		gradeLevel = &g
 	}
 
-	result, err := h.classes.List(c.Request.Context(), dto.ClassListFilter{
+	actorID, _ := currentActorID(c)
+	roles, _ := middlewares.CurrentRoles(c)
+
+	result, err := h.classes.List(c.Request.Context(), actorID, roles, dto.ClassListFilter{
 		Page:           page,
 		Limit:          limit,
 		Q:              parseSearchQuery(c),

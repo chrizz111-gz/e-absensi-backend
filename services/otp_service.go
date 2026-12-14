@@ -64,6 +64,11 @@ func (s *OTPService) RequestResetPasswordOTP(ctx context.Context, email string) 
 		return s.syntheticIssueResult(), nil
 	}
 
+	// Tolak pengiriman OTP reset password jika akun inactive atau archived (F1.5).
+	if !user.IsActive || user.Archived || user.ArchivedAt != nil {
+		return nil, utils.ErrAccountInactive.WithMessage("Akun tidak aktif atau sudah diarsipkan, tidak dapat mereset password")
+	}
+
 	result, err := s.send(user, models.PurposeResetPassword)
 	if err != nil {
 		log.Printf("otp: gagal mengirim OTP reset untuk %s: %v", email, err)

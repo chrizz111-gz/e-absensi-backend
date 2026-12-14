@@ -1,6 +1,6 @@
-# E-Absensi — Dokumentasi API (Epic 1 s.d. Epic 8)
+# E-Absensi — Dokumentasi API (Epic 1 s.d. Epic 10 & Epic 13)
 
-Referensi kontrak API untuk **tim frontend (Mobile, Web, Desktop)**. Dokumen ini berisi **konvensi response, alur autentikasi, daftar endpoint, kode error, role, permission, dan rate limit** untuk modul **Epic 1 (Auth)**, **Epic 2 (User & RBAC)**, **Epic 3 (Master Data)**, **Epic 4 (Jadwal)**, **Epic 5 (Absensi Siswa)**, **Epic 6 (Kehadiran Guru)**, **Epic 7 (Jurnal Mengajar)**, dan **Epic 8 (Absensi Kegiatan)**.
+Referensi kontrak API untuk **tim frontend (Mobile, Web, Desktop)**. Dokumen ini berisi **konvensi response, alur autentikasi, daftar endpoint, kode error, role, permission, dan rate limit** untuk modul **Epic 1 (Auth)**, **Epic 2 (User & RBAC)**, **Epic 3 (Master Data)**, **Epic 4 (Jadwal)**, **Epic 5 (Absensi Siswa)**, **Epic 6 (Kehadiran Guru)**, **Epic 7 (Jurnal Mengajar)**, **Epic 8 (Absensi Kegiatan)**, **Epic 9 (Homeroom Management)**, **Epic 10 (Academic Year Migration)**, dan **Epic 13 (Activity Log)**.
 
 > Cara menjalankan server, konfigurasi `.env`, skenario uji manual, dan CORS ada di **[README.md](README.md)**.
 
@@ -87,10 +87,10 @@ Alur berbasis **access token** (pendek) + **refresh token** (panjang):
 
 1. **Rotasi refresh token** — setiap kali `POST /refresh` dipanggil, server menerbitkan **refresh token baru** dan **mencabut yang lama**. Frontend **wajib menyimpan refresh token terbaru**; memakai token lama akan gagal (`401 AUTH_SESSION_REVOKED`).
 2. **Multi-device** — setiap login membuat sesi baru. `logout` mencabut 1 device, `logout-all` mencabut semua device.
-3. **Ganti/Reset password** otomatis **mencabut semua sesi** → frontend harus memaksa login ulang.
+3. **Ganti vs Reset password:** `change-password` hanya mencabut sesi perangkat lain (`id != current_session_id`), sedangkan `forgot-password/reset` mencabut **semua** sesi.
 4. **Otorisasi tidak memakai role di token.** Server selalu memuat ulang role user dari database. Perubahan role langsung berlaku.
-5. **Lockout brute-force:** 5 kali gagal login dalam 15 menit → akun terkunci 15 menit (`429 AUTH_ACCOUNT_LOCKED`).
-6. **OTP 6 karakter alfanumerik uppercase** (contoh `A7K2Q9`, charset `A-Z` + `2-9`), maks **5 percobaan salah**. Setelah percobaan ke-5, kode hangus walau kode berikutnya benar.
+5. **Lockout brute-force:** 5 kali gagal login dalam 15 menit → akun terkunci 15 menit (`423 AUTH_ACCOUNT_LOCKED`).
+6. **OTP 8 karakter alfanumerik uppercase** (charset `A-Z` + `2-9`), maks **5 percobaan salah**. Setelah percobaan ke-5, kode hangus walau kode berikutnya benar.
 7. **Verifikasi OTP terpisah dari simpan password.** `verify-otp` mengembalikan `reset_token` berumur pendek dan sekali pakai; password baru dikirim ke endpoint `confirm`/`reset`.
 
 ---
@@ -110,6 +110,7 @@ Ringkasan (🔒 = butuh header `Authorization: Bearer`):
 | POST   | `/api/v1/auth/forgot-password/resend`        | —      | Kirim ulang OTP reset                     |
 | POST   | `/api/v1/auth/forgot-password/verify-otp`    | —      | Cek OTP reset → `reset_token`             |
 | POST   | `/api/v1/auth/forgot-password/reset`         | —      | Simpan password baru dengan `reset_token` |
+| GET    | `/api/v1/auth/me` 🔒                         | Bearer | Profil user aktif & ringkasan siswa       |
 | POST   | `/api/v1/auth/logout` 🔒                     | Bearer | Logout device ini                         |
 | POST   | `/api/v1/auth/logout-all` 🔒                 | Bearer | Logout semua device                       |
 | POST   | `/api/v1/auth/change-password/request` 🔒    | Bearer | Minta OTP ganti password                  |
@@ -1392,6 +1393,42 @@ Absensi kegiatan hanya berlaku untuk jadwal bertipe `kegiatan`. Jika endpoint di
 
 ---
 
+## Epic 9 — Homeroom Management
+
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| PATCH | `/api/v1/classes/{id}/wali-kelas` | `homeroom.assign` | `admin` | Tugaskan / ganti / lepas Wali Kelas (optimistic locking `updated_at`) |
+| GET | `/api/v1/classes/wali-kelas` | `homeroom.view` | `admin`, `waka_kurikulum`, `waka_kesiswaan` | Daftar kelas beserta penugasan Wali Kelas |
+| GET | `/api/v1/classes/{id}/eligible-students` | `class_member.invite` | `wali_kelas` (pemilik kelas) | Daftar siswa aktif tanpa kelas (`class_id IS NULL`) |
+| POST | `/api/v1/classes/{id}/members` | `class_member.invite` | `wali_kelas` (pemilik kelas) | Undang siswa tanpa kelas ke kelasnya (alias: `POST .../invite-student`) |
+| PUT | `/api/v1/classes/{id}/siswa-inti/{position}` | `siswa_inti.assign` | `wali_kelas` (pemilik kelas) | Tetapkan Siswa Inti (`ketua_kelas`, `wakil_ketua`, `sekretaris_1`, `sekretaris_2`, alias `PATCH`) |
+| DELETE | `/api/v1/classes/{id}/siswa-inti/{position}` | `siswa_inti.assign` | `wali_kelas` (pemilik kelas) | Cabut jabatan Siswa Inti & role `siswa_inti` |
+| GET | `/api/v1/classes/{id}/members` | `class_member.view` / `homeroom.view` | `wali_kelas`, `siswa_inti`, `siswa` (kelasnya), `admin`, `waka_*` | Daftar anggota kelas aktif |
+
+---
+
+## Epic 10 — Academic Year Migration
+
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/academic-year-migration/preview` | `academic_year.migrate` | `waka_kurikulum` | Preview dampak migrasi, pemetaan nama kelas, & status cooldown 30 hari |
+| POST | `/api/v1/academic-year-migration/run` | `academic_year.migrate` | `waka_kurikulum` | Eksekusi migrasi semester (1→2) atau kenaikan kelas (Semester 2→TA Baru) |
+| GET | `/api/v1/academic-year-migration/history` | `academic_year.view_migration_history` | `admin`, `waka_kurikulum` | Daftar riwayat migrasi tahun ajaran |
+| GET | `/api/v1/academic-year-migration/history/{id}` | `academic_year.view_migration_history` | `admin`, `waka_kurikulum` | Detail riwayat migrasi beserta `notes` JSONB |
+
+Background worker otomatis (`StartLifecycleWorker`) berjalan periodik setiap 1 jam untuk **F10.2** (nonaktifkan otomatis siswa tanpa kelas ≥ 30 hari, `no_class_30d`) dan **F10.3** (arsipkan otomatis alumni lulus ≥ 30 hari, `archived = true`).
+
+---
+
+## Epic 13 — Activity Log
+
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/activity-logs` | `activity_log.view` | `admin` | Daftar log aktivitas terfilter (`epic_source`, `event_code`, `is_system_actor`, `date_from`, `date_to`, `q`) |
+| GET | `/api/v1/activity-logs/{id}` | `activity_log.view` | `admin` | Detail log aktivitas (`404 LOG_NOT_FOUND` jika tidak ditemukan) |
+
+---
+
 ## Daftar Kode Error
 
 Branching di frontend sebaiknya memakai field **`code`**, bukan `message`.
@@ -1421,7 +1458,7 @@ Branching di frontend sebaiknya memakai field **`code`**, bukan `message`.
 | `AUTH_TOKEN_EXPIRED`             | 401  | Access/refresh token kedaluwarsa                                            |
 | `AUTH_SESSION_REVOKED`           | 401  | Sesi dicabut/tidak valid                                                    |
 | `AUTH_INVALID_CREDENTIALS`       | 401  | Email/username atau password salah                                          |
-| `AUTH_ACCOUNT_LOCKED`            | 429  | Akun terkunci sementara                                                     |
+| `AUTH_ACCOUNT_LOCKED`            | 423  | Akun terkunci sementara                                                     |
 | `AUTH_ACCOUNT_INACTIVE`          | 403  | Akun nonaktif saat login; request terautentikasi memakai `UNAUTHORIZED`     |
 | `FORBIDDEN`                      | 403  | Tidak punya hak akses (role/permission)                                     |
 | `NOT_FOUND`                      | 404  | Data tidak ditemukan                                                        |
@@ -1479,6 +1516,11 @@ Branching di frontend sebaiknya memakai field **`code`**, bukan `message`.
 | `SCHEDULE_TYPE_NOT_SUPPORTED`    | 422  | Operasi hanya berlaku untuk tipe jadwal yang sesuai (`pelajaran`/`kegiatan`) |
 | `SCHEDULE_NOT_ACTIVE`            | 422  | Tidak ada jadwal pelajaran yang sedang berlangsung saat ini                 |
 | `REASON_REQUIRED`                | 422  | Alasan koreksi status kehadiran guru wajib diisi                            |
+| `MIGRATION_IN_PROGRESS`          | 409  | Eksekusi migrasi tahun ajaran sedang berjalan                               |
+| `COOLDOWN_CONFIRMATION_REQUIRED` | 422  | Migrasi terakhir kurang dari 30 hari lalu; butuh `confirm_cooldown_override` |
+| `LOG_NOT_FOUND`                  | 404  | Log aktivitas tidak ditemukan                                               |
+| `NIP_ALREADY_EXISTS`             | 409  | NIP sudah terdaftar pada guru lain                                          |
+| `ROLE_IN_USE_ACTIVE_SCHEDULE`    | 409  | Role `guru_mapel` masih memiliki jadwal aktif tahun ajaran berjalan         |
 | `INTERNAL_ERROR`                 | 500  | Kesalahan server                                                            |
 | `RATE_LIMITED`                   | 429  | Terlalu banyak request per-IP                                               |
 | `OTP_INVALID`                    | 400  | Kode OTP salah                                                              |

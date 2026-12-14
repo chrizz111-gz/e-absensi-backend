@@ -36,18 +36,28 @@ func NewSubjectService(db *gorm.DB, audit AuditLogger) *SubjectService {
 	}
 }
 
-// List mengambil daftar mata pelajaran dengan pencarian dan filter.
-func (s *SubjectService) List(ctx context.Context, filter dto.SubjectListFilter) (*dto.SubjectListResponse, error) {
+// List mengambil daftar mata pelajaran dengan pencarian, filter, dan role scoping (F3.4).
+func (s *SubjectService) List(ctx context.Context, actorID int64, actorRoles []string, filter dto.SubjectListFilter) (*dto.SubjectListResponse, error) {
 	page, limit, err := normalizePageLimit(filter.Page, filter.Limit)
 	if err != nil {
 		return nil, err
 	}
 
+	restrictIDs, schoolWide, err := s.allowedSubjectIDsForActor(actorID, actorRoles)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+	var restrictPtr *[]int64
+	if !schoolWide {
+		restrictPtr = &restrictIDs
+	}
+
 	items, total, err := s.subjects.List(repositories.SubjectListParams{
-		Page:     page,
-		Limit:    limit,
-		Q:        strings.TrimSpace(filter.Q),
-		IsActive: filter.IsActive,
+		Page:        page,
+		Limit:       limit,
+		Q:           strings.TrimSpace(filter.Q),
+		IsActive:    filter.IsActive,
+		RestrictIDs: restrictPtr,
 	})
 	if err != nil {
 		return nil, utils.ErrInternal
@@ -64,8 +74,8 @@ func (s *SubjectService) List(ctx context.Context, filter dto.SubjectListFilter)
 	}, nil
 }
 
-// Get mengambil detail satu mata pelajaran.
-func (s *SubjectService) Get(ctx context.Context, id int64) (*dto.SubjectResponse, error) {
+// Get mengambil detail satu mata pelajaran dengan role scoping (F3.4).
+func (s *SubjectService) Get(ctx context.Context, actorID int64, actorRoles []string, id int64) (*dto.SubjectResponse, error) {
 	subject, err := s.subjects.FindByID(id)
 	if err != nil {
 		if errors.Is(err, repositories.ErrNotFound) {
@@ -73,8 +83,39 @@ func (s *SubjectService) Get(ctx context.Context, id int64) (*dto.SubjectRespons
 		}
 		return nil, utils.ErrInternal
 	}
+	allowedIDs, schoolWide, err := s.allowedSubjectIDsForActor(actorID, actorRoles)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+	if !schoolWide && !containsInt64(allowedIDs, subject.ID) {
+		return nil, utils.ErrForbidden
+	}
 	resp := toSubjectResponse(subject)
 	return &resp, nil
+}
+
+func (s *SubjectService) allowedSubjectIDsForActor(actorID int64, actorRoles []string) ([]int64, bool, error) {
+	isGuru := false
+	for _, r := range actorRoles {
+		if r == models.RoleAdmin || r == models.RoleWakaKurikulum || r == models.RoleWakaKesiswaan {
+			return nil, true, nil
+		}
+		if r == models.RoleGuruMapel {
+			isGuru = true
+		}
+	}
+	if !isGuru {
+		return nil, false, nil
+	}
+	var subjectIDs []int64
+	if err := s.db.Table("teacher_subjects ts").
+		Joins("JOIN teachers t ON t.id = ts.teacher_id").
+		Where("t.user_id = ?", actorID).
+		Distinct("ts.subject_id").
+		Pluck("ts.subject_id", &subjectIDs).Error; err != nil {
+		return nil, false, err
+	}
+	return subjectIDs, false, nil
 }
 
 // Create membuat mata pelajaran baru.
@@ -141,7 +182,7 @@ func (s *SubjectService) Create(ctx context.Context, actorID int64, req dto.Crea
 		return nil, utils.ErrInternal
 	}
 
-	return s.Get(ctx, subject.ID)
+	return s.Get(ctx, actorID, []string{models.RoleAdmin}, subject.ID)
 }
 
 // Update memperbarui mata pelajaran dengan optimistic locking (updated_at).
@@ -248,7 +289,7 @@ func (s *SubjectService) Update(ctx context.Context, actorID, id int64, req dto.
 		return nil, utils.ErrInternal
 	}
 
-	return s.Get(ctx, id)
+	return s.Get(ctx, actorID, []string{models.RoleAdmin}, id)
 }
 
 // Delete menghapus mata pelajaran. Jika masih dipakai guru/jadwal (ON DELETE

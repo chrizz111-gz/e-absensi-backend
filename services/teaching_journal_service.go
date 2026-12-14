@@ -16,16 +16,21 @@ import (
 	"e-absensi-backend/utils"
 )
 
-const virtualUnfilledJournalLabel = "Guru Mapel tidak mengisi jurnal"
+const (
+	virtualUnfilledTodayLabel = "Belum Diisi"
+	virtualUnfilledPastLabel  = "Tidak Mengisi Jurnal"
+)
 
 // TeachingJournalService mengelola seluruh logika bisnis EPIC 7 — Teaching Journal.
-// Sesuai spesifikasi, Epic 7 berlaku untuk jadwal pelajaran maupun kegiatan,
-// dan TIDAK membaca atau mensyaratkan status kehadiran guru di teacher_attendances.
+// Epic 7 hanya berlaku untuk jadwal pelajaran pada hari efektif (bukan hari libur);
+// status kehadiran guru dibaca read-only untuk menentukan Guru Pengganti aktif.
 type TeachingJournalService struct {
 	db          *gorm.DB
 	journals    *repositories.TeachingJournalRepository
 	schedules   *repositories.ScheduleRepository
 	teachers    *repositories.TeacherRepository
+	attendances *repositories.TeacherAttendanceRepository
+	holidays    *repositories.SchoolHolidayRepository
 	permissions *repositories.PermissionRepository
 	audit       AuditLogger
 	now         func() time.Time
@@ -41,6 +46,8 @@ func NewTeachingJournalService(db *gorm.DB, audit AuditLogger) *TeachingJournalS
 		journals:    repositories.NewTeachingJournalRepository(db),
 		schedules:   repositories.NewScheduleRepository(db),
 		teachers:    repositories.NewTeacherRepository(db),
+		attendances: repositories.NewTeacherAttendanceRepository(db),
+		holidays:    repositories.NewSchoolHolidayRepository(db),
 		permissions: repositories.NewPermissionRepository(db),
 		audit:       audit,
 		now:         time.Now,
@@ -82,9 +89,10 @@ func (s *TeachingJournalService) SyncExpiredUnfilledSchedules(ctx context.Contex
 		}
 		for _, item := range inserted {
 			snapshot, err := marshalAuditSnapshot(map[string]interface{}{
-				"reminder_id":  item.ID,
-				"schedule_id":  item.ScheduleID,
-				"triggered_at": now,
+				"reminder_id":       item.ID,
+				"schedule_id":       item.ScheduleID,
+				"target_teacher_id": item.TargetTeacherID,
+				"triggered_at":      now,
 			})
 			if err != nil {
 				return err
@@ -138,16 +146,18 @@ func (s *TeachingJournalService) FillJournal(ctx context.Context, actorID, sched
 		return nil, utils.ErrInternal
 	}
 
-	// Validasi kepemilikan: hanya guru terjadwal (bukan guru lain / guru pengganti).
-	if schedule.TeacherID != teacher.ID {
-		return nil, utils.ErrForbidden.WithMessage("Hanya guru terjadwal yang dapat mengisi jurnal untuk jadwal ini")
+	// Validasi jenis jadwal, hari libur, dan batas waktu pengisian guru.
+	now := s.now().In(jakartaLocation())
+	if err := s.validateTeacherJournalSchedule(schedule, now); err != nil {
+		return nil, err
 	}
 
-	// Validasi batas waktu: hanya diizinkan pada hari yang sama dengan tanggal jadwal.
-	now := s.now().In(jakartaLocation())
-	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
-	if !sameDate(schedule.ScheduleDate, todayDate) {
-		return nil, utils.ErrJournalEditWindowClosed
+	responsibleTeacherID, err := s.resolveResponsibleTeacher(scheduleID, schedule)
+	if err != nil {
+		return nil, err
+	}
+	if responsibleTeacherID != teacher.ID {
+		return nil, utils.ErrForbidden.WithMessage("Hanya guru penanggung jawab aktif yang dapat mengisi jurnal untuk jadwal ini")
 	}
 
 	existing, err := s.journals.FindByScheduleID(scheduleID)
@@ -158,12 +168,14 @@ func (s *TeachingJournalService) FillJournal(ctx context.Context, actorID, sched
 		return nil, utils.ErrJournalAlreadyExists
 	}
 
+	filledBy := teacher.ID
 	journal := &models.TeachingJournal{
 		ScheduleID:        scheduleID,
 		Materi:            materi,
 		DeskripsiKegiatan: deskripsi,
 		FilledAt:          now,
 		UpdatedAt:         now,
+		FilledByTeacherID: &filledBy,
 	}
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -173,12 +185,13 @@ func (s *TeachingJournalService) FillJournal(ctx context.Context, actorID, sched
 		}
 
 		snapshot, err := marshalAuditSnapshot(map[string]interface{}{
-			"id":                 journal.ID,
-			"schedule_id":        journal.ScheduleID,
-			"teacher_id":         teacher.ID,
-			"materi":             journal.Materi,
-			"deskripsi_kegiatan": journal.DeskripsiKegiatan,
-			"filled_at":          journal.FilledAt,
+			"id":                   journal.ID,
+			"schedule_id":          journal.ScheduleID,
+			"filled_by_teacher_id": filledBy,
+			"is_substitute":        teacher.ID != schedule.TeacherID,
+			"materi":               journal.Materi,
+			"deskripsi_kegiatan":   journal.DeskripsiKegiatan,
+			"filled_at":            journal.FilledAt,
 		})
 		if err != nil {
 			return utils.ErrInternal
@@ -187,7 +200,7 @@ func (s *TeachingJournalService) FillJournal(ctx context.Context, actorID, sched
 			ActorID:    actorID,
 			TargetType: TargetTypeTeachingJournal,
 			TargetID:   journal.ID,
-			Action:     ActionJournalFilled,
+			Action:     ActionJournalCreated,
 			Snapshot:   snapshot,
 		})
 	})
@@ -225,7 +238,6 @@ func (s *TeachingJournalService) UpdateJournal(ctx context.Context, actorID, id 
 	}
 
 	now := s.now().In(jakartaLocation())
-	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txJournals := s.journals.WithTx(tx)
@@ -248,12 +260,16 @@ func (s *TeachingJournalService) UpdateJournal(ctx context.Context, actorID, id 
 			return utils.ErrInternal
 		}
 
-		if schedule.TeacherID != teacher.ID {
-			return utils.ErrForbidden.WithMessage("Hanya guru terjadwal yang dapat mengubah jurnal ini")
+		if err := s.validateTeacherJournalSchedule(schedule, now); err != nil {
+			return err
 		}
 
-		if !sameDate(schedule.ScheduleDate, todayDate) {
-			return utils.ErrJournalEditWindowClosed
+		responsibleTeacherID, err := s.resolveResponsibleTeacher(locked.ScheduleID, schedule)
+		if err != nil {
+			return err
+		}
+		if responsibleTeacherID != teacher.ID {
+			return utils.ErrForbidden.WithMessage("Hanya guru penanggung jawab aktif yang dapat mengubah jurnal ini")
 		}
 
 		updates := make(map[string]interface{})
@@ -282,6 +298,7 @@ func (s *TeachingJournalService) UpdateJournal(ctx context.Context, actorID, id 
 		if len(updates) == 0 {
 			return nil
 		}
+		updates["filled_by_teacher_id"] = teacher.ID
 		updates["updated_at"] = now
 
 		rows, err := txJournals.Update(id, locked.UpdatedAt, updates)
@@ -337,6 +354,7 @@ func (s *TeachingJournalService) CorrectJournal(ctx context.Context, actorID, id
 
 	materi := strings.TrimSpace(req.Materi)
 	deskripsi := strings.TrimSpace(req.DeskripsiKegiatan)
+	reason := strings.TrimSpace(req.CorrectionReason)
 	var errs []utils.FieldError
 	if materi == "" {
 		errs = append(errs, utils.FieldError{Field: "materi", Code: utils.FieldRequired, Message: "materi wajib diisi"})
@@ -345,6 +363,9 @@ func (s *TeachingJournalService) CorrectJournal(ctx context.Context, actorID, id
 	}
 	if deskripsi == "" {
 		errs = append(errs, utils.FieldError{Field: "deskripsi_kegiatan", Code: utils.FieldRequired, Message: "deskripsi_kegiatan wajib diisi"})
+	}
+	if reason == "" {
+		errs = append(errs, utils.FieldError{Field: "correction_reason", Code: utils.FieldRequired, Message: "correction_reason wajib diisi"})
 	}
 	if len(errs) > 0 {
 		return nil, utils.NewValidationError(errs)
@@ -367,9 +388,12 @@ func (s *TeachingJournalService) CorrectJournal(ctx context.Context, actorID, id
 		}
 
 		updates := map[string]interface{}{
-			"materi":             materi,
-			"deskripsi_kegiatan": deskripsi,
-			"updated_at":         now,
+			"materi":               materi,
+			"deskripsi_kegiatan":   deskripsi,
+			"correction_reason":    reason,
+			"corrected_by_user_id": actorID,
+			"corrected_at":         now,
+			"updated_at":           now,
 		}
 
 		rows, err := txJournals.Update(id, locked.UpdatedAt, updates)
@@ -381,8 +405,10 @@ func (s *TeachingJournalService) CorrectJournal(ctx context.Context, actorID, id
 		}
 
 		snapshot, err := marshalAuditSnapshot(map[string]interface{}{
-			"id":          id,
-			"schedule_id": locked.ScheduleID,
+			"id":                   id,
+			"schedule_id":          locked.ScheduleID,
+			"filled_by_teacher_id": locked.FilledByTeacherID,
+			"correction_reason":    reason,
 			"before": map[string]interface{}{
 				"materi":             locked.Materi,
 				"deskripsi_kegiatan": locked.DeskripsiKegiatan,
@@ -418,8 +444,108 @@ func (s *TeachingJournalService) CorrectJournal(ctx context.Context, actorID, id
 	return &resp, nil
 }
 
+// AdminFillJournal mengisi manual jurnal kosong oleh Admin tanpa batas waktu
+// dengan correction_reason wajib (POST /schedules/{schedule_id}/journal/admin-fill - F7.4).
+func (s *TeachingJournalService) AdminFillJournal(ctx context.Context, actorID, scheduleID int64, req dto.AdminFillJournalRequest) (*dto.JournalResponse, error) {
+	materi := strings.TrimSpace(req.Materi)
+	deskripsi := strings.TrimSpace(req.DeskripsiKegiatan)
+	reason := strings.TrimSpace(req.CorrectionReason)
+
+	var errs []utils.FieldError
+	if materi == "" {
+		errs = append(errs, utils.FieldError{Field: "materi", Code: utils.FieldRequired, Message: "materi wajib diisi"})
+	} else if len([]rune(materi)) > 255 {
+		errs = append(errs, utils.FieldError{Field: "materi", Code: utils.FieldTooLong, Message: "materi maksimal 255 karakter"})
+	}
+	if deskripsi == "" {
+		errs = append(errs, utils.FieldError{Field: "deskripsi_kegiatan", Code: utils.FieldRequired, Message: "deskripsi_kegiatan wajib diisi"})
+	}
+	if reason == "" {
+		errs = append(errs, utils.FieldError{Field: "correction_reason", Code: utils.FieldRequired, Message: "correction_reason wajib diisi"})
+	}
+	if len(errs) > 0 {
+		return nil, utils.NewValidationError(errs)
+	}
+
+	schedule, err := s.schedules.FindByID(scheduleID)
+	if err != nil {
+		if errors.Is(err, repositories.ErrNotFound) {
+			return nil, utils.ErrScheduleNotFound
+		}
+		return nil, utils.ErrInternal
+	}
+	if err := s.validateJournalScheduleEligibility(schedule); err != nil {
+		return nil, err
+	}
+
+	now := s.now().In(jakartaLocation())
+	if journalDateOnly(schedule.ScheduleDate).After(journalDateOnly(now)) {
+		return nil, utils.ErrScheduleNotYetStarted
+	}
+
+	existing, err := s.journals.FindByScheduleID(scheduleID)
+	if err != nil && !errors.Is(err, repositories.ErrNotFound) {
+		return nil, utils.ErrInternal
+	}
+	if existing != nil {
+		return nil, utils.ErrJournalAlreadyExists
+	}
+
+	journal := &models.TeachingJournal{
+		ScheduleID:        scheduleID,
+		Materi:            materi,
+		DeskripsiKegiatan: deskripsi,
+		FilledAt:          now,
+		UpdatedAt:         now,
+		CorrectedByUserID: &actorID,
+		CorrectedAt:       &now,
+		CorrectionReason:  &reason,
+	}
+
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.journals.WithTx(tx).Create(journal); err != nil {
+			return err
+		}
+		snapshot, err := marshalAuditSnapshot(map[string]interface{}{
+			"id":                   journal.ID,
+			"schedule_id":          journal.ScheduleID,
+			"filled_by_teacher_id": nil,
+			"correction_reason":    reason,
+			"materi":               journal.Materi,
+			"deskripsi_kegiatan":   journal.DeskripsiKegiatan,
+			"filled_at":            journal.FilledAt,
+		})
+		if err != nil {
+			return utils.ErrInternal
+		}
+		return s.audit.LogTx(ctx, tx, AuditEvent{
+			ActorID:    actorID,
+			TargetType: TargetTypeTeachingJournal,
+			TargetID:   journal.ID,
+			Action:     ActionJournalAdminFilled,
+			Snapshot:   snapshot,
+		})
+	})
+	if err != nil {
+		if appErr := asAppError(err); appErr != nil {
+			return nil, appErr
+		}
+		if isUniqueViolation(err) {
+			return nil, utils.ErrJournalAlreadyExists
+		}
+		return nil, utils.ErrInternal
+	}
+
+	full, err := s.journals.FindByID(journal.ID)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+	resp := toJournalResponse(full)
+	return &resp, nil
+}
+
 // List mengambil daftar dan rekap jurnal mengajar (LEFT JOIN schedules -> teaching_journals)
-// dengan scoping role dan status virtual "Guru Mapel tidak mengisi jurnal" (F7.2 & F7.3).
+// dengan scoping role dan status virtual "Belum Diisi"/"Tidak Mengisi Jurnal" (F7.2 & F7.3).
 func (s *TeachingJournalService) List(ctx context.Context, actorID int64, filter dto.JournalListFilter) (*dto.JournalListResponse, error) {
 	page, limit, err := normalizePageLimit(filter.Page, filter.Limit)
 	if err != nil {
@@ -454,9 +580,10 @@ func (s *TeachingJournalService) List(ctx context.Context, actorID int64, filter
 	now := s.now().In(jakartaLocation())
 	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
 
+	currentTeacherID := s.teacherIDForActor(actorID)
 	items := make([]dto.JournalRecapItem, 0, len(rows))
 	for i := range rows {
-		items = append(items, toJournalRecapItem(&rows[i], todayDate))
+		items = append(items, toJournalRecapItem(&rows[i], todayDate, currentTeacherID))
 	}
 
 	var rate float64
@@ -494,9 +621,26 @@ func (s *TeachingJournalService) DownloadPDF(ctx context.Context, actorID, id in
 	}
 	if !canViewAll {
 		teacher, err := s.teachers.FindByUserID(actorID)
-		if err != nil || teacher.ID != rec.Schedule.TeacherID {
+		if err != nil {
 			return nil, "", utils.ErrForbidden.WithMessage("Anda hanya dapat mengunduh jurnal milik Anda sendiri")
 		}
+		isScheduledTeacher := teacher.ID == rec.Schedule.TeacherID
+		isFilledByTeacher := rec.FilledByTeacherID != nil && teacher.ID == *rec.FilledByTeacherID
+		responsibleID, _ := s.resolveResponsibleTeacher(rec.Schedule.ID, &rec.Schedule)
+		isSubstituteTeacher := teacher.ID == responsibleID
+		if !isScheduledTeacher && !isFilledByTeacher && !isSubstituteTeacher {
+			return nil, "", utils.ErrForbidden.WithMessage("Anda hanya dapat mengunduh jurnal milik Anda sendiri")
+		}
+	}
+
+	filledByName := "-"
+	if rec.FilledByTeacher != nil && rec.FilledByTeacher.User.Name != "" {
+		filledByName = rec.FilledByTeacher.User.Name
+		if rec.FilledByTeacher.ID != rec.Schedule.TeacherID {
+			filledByName = "Guru Pengganti: " + filledByName
+		}
+	} else if rec.FilledByTeacherID == nil {
+		filledByName = "Diisi Manual oleh Admin"
 	}
 
 	className := "-"
@@ -522,18 +666,47 @@ func (s *TeachingJournalService) DownloadPDF(ctx context.Context, actorID, id in
 		fmt.Sprintf("Kelas           : %s", className),
 		fmt.Sprintf("Mata Pelajaran  : %s", subjectName),
 		fmt.Sprintf("Guru Pengampu   : %s (NIP: %s)", teacherName, teacherNIP),
+		fmt.Sprintf("Pengisi Jurnal  : %s", filledByName),
 		fmt.Sprintf("Waktu Pengisian : %s", rec.FilledAt.In(jakartaLocation()).Format("2006-01-02 15:04:05 WIB")),
 		fmt.Sprintf("Terakhir Diubah : %s", rec.UpdatedAt.In(jakartaLocation()).Format("2006-01-02 15:04:05 WIB")),
+	}
+	if rec.CorrectedByUserID != nil {
+		correctedAt := "-"
+		if rec.CorrectedAt != nil {
+			correctedAt = rec.CorrectedAt.In(jakartaLocation()).Format("2006-01-02 15:04:05 WIB")
+		}
+		sections = append(sections,
+			fmt.Sprintf("Koreksi Admin   : %s", correctedAt),
+			fmt.Sprintf("Alasan Koreksi  : %s", stringValue(rec.CorrectionReason)),
+		)
+	}
+	sections = append(sections,
 		"",
 		"MATERI PEMBELAJARAN:",
 		rec.Materi,
 		"",
 		"DESKRIPSI KEGIATAN:",
 		rec.DeskripsiKegiatan,
-	}
+	)
 
 	pdfBytes := utils.BuildSimpleSummaryPDF("RINGKASAN JURNAL MENGAJAR - E-ABSENSI", sections)
 	filename := fmt.Sprintf("jurnal_%s_%d.pdf", rec.Schedule.ScheduleDate.Format(dateFormatYYYYMMDD), rec.ID)
+	_ = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		snapshot, err := marshalAuditSnapshot(map[string]interface{}{
+			"journal_id":  rec.ID,
+			"schedule_id": rec.ScheduleID,
+		})
+		if err != nil {
+			return err
+		}
+		return s.audit.LogTx(ctx, tx, AuditEvent{
+			ActorID:    actorID,
+			TargetType: TargetTypeTeachingJournal,
+			TargetID:   rec.ID,
+			Action:     ActionJournalExported,
+			Snapshot:   snapshot,
+		})
+	})
 	return pdfBytes, filename, nil
 }
 
@@ -579,7 +752,9 @@ func (s *TeachingJournalService) ExportExcel(ctx context.Context, actorID int64,
 		"Mata Pelajaran / Kegiatan",
 		"Guru Pengampu",
 		"NIP Guru",
+		"Guru Pengganti",
 		"Status Pengisian",
+		"Catatan Admin",
 		"Materi",
 		"Deskripsi Kegiatan",
 		"Waktu Pengisian",
@@ -592,8 +767,9 @@ func (s *TeachingJournalService) ExportExcel(ctx context.Context, actorID int64,
 	now := s.now().In(jakartaLocation())
 	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
 
+	currentTeacherID := s.teacherIDForActor(actorID)
 	for idx, row := range rows {
-		recap := toJournalRecapItem(&row, todayDate)
+		recap := toJournalRecapItem(&row, todayDate, currentTeacherID)
 		className := "-"
 		if recap.Class != nil {
 			className = recap.Class.Name
@@ -611,15 +787,31 @@ func (s *TeachingJournalService) ExportExcel(ctx context.Context, actorID int64,
 			teacherNIP = recap.Teacher.NIP
 		}
 
-		statusStr := "Belum Diisi"
+		substituteName := "-"
+		if recap.SubstituteTeacher != nil {
+			substituteName = recap.SubstituteTeacher.Name
+		}
+
+		statusStr := virtualUnfilledTodayLabel
+		adminNote := "-"
 		materiStr := "-"
 		descStr := "-"
 		filledAtStr := "-"
 		if recap.IsFilled && recap.Journal != nil {
-			statusStr = "Sudah Diisi"
+			statusStr = "Terisi"
 			materiStr = recap.Journal.Materi
 			descStr = recap.Journal.DeskripsiKegiatan
 			filledAtStr = recap.Journal.FilledAt.In(jakartaLocation()).Format("2006-01-02 15:04:05")
+			if recap.Journal.CorrectedByUserID != nil {
+				if recap.Journal.FilledByTeacherID == nil {
+					adminNote = "Diisi Manual oleh Admin"
+				} else {
+					adminNote = "Dikoreksi oleh Admin"
+				}
+				if recap.Journal.CorrectionReason != nil && strings.TrimSpace(*recap.Journal.CorrectionReason) != "" {
+					adminNote = adminNote + ": " + strings.TrimSpace(*recap.Journal.CorrectionReason)
+				}
+			}
 		} else if recap.StatusLabel != nil {
 			statusStr = *recap.StatusLabel
 		}
@@ -634,7 +826,9 @@ func (s *TeachingJournalService) ExportExcel(ctx context.Context, actorID int64,
 			subjOrActivity,
 			teacherName,
 			teacherNIP,
+			substituteName,
 			statusStr,
+			adminNote,
 			materiStr,
 			descStr,
 			filledAtStr,
@@ -750,6 +944,69 @@ func (s *TeachingJournalService) resolveJournalDateRange(rawFrom, rawTo string) 
 	return fromDate, toDate, nil
 }
 
+func (s *TeachingJournalService) validateTeacherJournalSchedule(schedule *models.Schedule, now time.Time) error {
+	if err := s.validateJournalScheduleEligibility(schedule); err != nil {
+		return err
+	}
+	scheduleDate := journalDateOnly(schedule.ScheduleDate)
+	today := journalDateOnly(now)
+	if scheduleDate.After(today) {
+		return utils.ErrScheduleNotYetStarted
+	}
+	if scheduleDate.Before(today) {
+		return utils.ErrJournalEditWindowClosed
+	}
+	return nil
+}
+
+func (s *TeachingJournalService) validateJournalScheduleEligibility(schedule *models.Schedule) error {
+	if schedule.ScheduleType != models.ScheduleTypeLesson {
+		return utils.ErrScheduleTypeNotSupported
+	}
+	holiday, err := s.holidays.FindActiveByDate(schedule.ScheduleDate)
+	if err != nil && !errors.Is(err, repositories.ErrNotFound) {
+		return utils.ErrInternal
+	}
+	if holiday != nil {
+		return utils.ErrScheduleTypeNotSupported.WithMessage("Jadwal jatuh pada hari libur aktif sehingga tidak mendukung jurnal mengajar")
+	}
+	return nil
+}
+
+func (s *TeachingJournalService) teacherIDForActor(actorID int64) *int64 {
+	teacher, err := s.teachers.FindByUserID(actorID)
+	if err != nil {
+		return nil
+	}
+	return &teacher.ID
+}
+
+func (s *TeachingJournalService) resolveResponsibleTeacher(scheduleID int64, schedule *models.Schedule) (int64, error) {
+	attendance, err := s.attendances.FindByScheduleID(scheduleID)
+	if err != nil {
+		if errors.Is(err, repositories.ErrNotFound) {
+			return schedule.TeacherID, nil
+		}
+		return 0, utils.ErrInternal
+	}
+	if attendance.Status == models.TeacherAttendanceStatusGuruPengganti && attendance.ConfirmedTeacherID != nil {
+		return *attendance.ConfirmedTeacherID, nil
+	}
+	return schedule.TeacherID, nil
+}
+
+func journalDateOnly(value time.Time) time.Time {
+	value = value.In(jakartaLocation())
+	return time.Date(value.Year(), value.Month(), value.Day(), 0, 0, 0, 0, jakartaLocation())
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return "-"
+	}
+	return *value
+}
+
 func toJournalResponse(rec *models.TeachingJournal) dto.JournalResponse {
 	resp := dto.JournalResponse{
 		ID:                rec.ID,
@@ -758,6 +1015,18 @@ func toJournalResponse(rec *models.TeachingJournal) dto.JournalResponse {
 		DeskripsiKegiatan: rec.DeskripsiKegiatan,
 		FilledAt:          rec.FilledAt,
 		UpdatedAt:         rec.UpdatedAt,
+		FilledByTeacherID: rec.FilledByTeacherID,
+		CorrectedByUserID: rec.CorrectedByUserID,
+		CorrectedAt:       rec.CorrectedAt,
+		CorrectionReason:  rec.CorrectionReason,
+	}
+	switch {
+	case rec.CorrectedByUserID != nil && rec.FilledByTeacherID == nil:
+		resp.StatusLabel = "Diisi Manual oleh Admin"
+	case rec.CorrectedByUserID != nil:
+		resp.StatusLabel = "Dikoreksi oleh Admin"
+	default:
+		resp.StatusLabel = "Terisi"
 	}
 	if rec.Schedule.ID > 0 {
 		schedResp := toScheduleResponse(&rec.Schedule)
@@ -766,7 +1035,7 @@ func toJournalResponse(rec *models.TeachingJournal) dto.JournalResponse {
 	return resp
 }
 
-func toJournalRecapItem(row *repositories.ScheduleWithJournalRow, todayDate time.Time) dto.JournalRecapItem {
+func toJournalRecapItem(row *repositories.ScheduleWithJournalRow, todayDate time.Time, currentTeacherID *int64) dto.JournalRecapItem {
 	schedResp := toScheduleResponse(&row.Schedule)
 
 	item := dto.JournalRecapItem{
@@ -782,20 +1051,36 @@ func toJournalRecapItem(row *repositories.ScheduleWithJournalRow, todayDate time
 		IsFilled:     row.Journal != nil,
 	}
 
+	if row.SubstituteTeacher != nil {
+		item.IsSubstitute = true
+		item.SubstituteTeacher = &dto.ScheduleTeacherSummary{
+			ID:       row.SubstituteTeacher.ID,
+			UserID:   row.SubstituteTeacher.UserID,
+			Name:     row.SubstituteTeacher.User.Name,
+			Email:    row.SubstituteTeacher.User.Email,
+			NIP:      row.SubstituteTeacher.NIP,
+			IsActive: row.SubstituteTeacher.User.IsActive,
+		}
+	}
+
 	if row.Journal != nil {
 		jr := toJournalResponse(row.Journal)
 		jr.Schedule = nil
 		item.Journal = &jr
 	} else {
-		schedDateOnly := time.Date(
-			row.Schedule.ScheduleDate.Year(),
-			row.Schedule.ScheduleDate.Month(),
-			row.Schedule.ScheduleDate.Day(),
-			0, 0, 0, 0, jakartaLocation(),
-		)
+		schedDateOnly := journalDateOnly(row.Schedule.ScheduleDate)
+		label := virtualUnfilledTodayLabel
 		if schedDateOnly.Before(todayDate) {
-			lbl := virtualUnfilledJournalLabel
-			item.StatusLabel = &lbl
+			label = virtualUnfilledPastLabel
+		}
+		item.StatusLabel = &label
+	}
+
+	if currentTeacherID != nil {
+		if row.SubstituteTeacher != nil {
+			item.IsReadOnly = row.SubstituteTeacher.ID != *currentTeacherID
+		} else if row.Journal == nil && journalDateOnly(row.Schedule.ScheduleDate).Before(todayDate) {
+			item.IsReadOnly = true
 		}
 	}
 

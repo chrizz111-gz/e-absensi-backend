@@ -8,22 +8,22 @@ import "time"
 
 // AcademicYearListFilter adalah filter tervalidasi untuk GET /academic-years.
 type AcademicYearListFilter struct {
-	Page           int
-	Limit          int
-	Q              string
-	IsActive       *bool
-	ActiveSemester string
+	Page     int
+	Limit    int
+	Q        string
+	IsActive *bool
+	Semester *int16
 }
 
 // AcademicYearResponse adalah representasi tahun ajaran untuk API.
 type AcademicYearResponse struct {
-	ID             int64     `json:"id"`
-	Name           string    `json:"name"`
-	ActiveSemester string    `json:"active_semester"`
-	StartDate      string    `json:"start_date"`
-	EndDate        *string   `json:"end_date"`
-	IsActive       bool      `json:"is_active"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Semester  int16     `json:"semester"`
+	StartDate string    `json:"start_date"`
+	EndDate   *string   `json:"end_date"`
+	IsActive  bool      `json:"is_active"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // AcademicYearListResponse adalah payload daftar tahun ajaran berhalaman.
@@ -34,22 +34,22 @@ type AcademicYearListResponse struct {
 
 // CreateAcademicYearRequest adalah payload POST /academic-years.
 type CreateAcademicYearRequest struct {
-	Name           string  `json:"name" binding:"required,max=20"`
-	ActiveSemester string  `json:"active_semester" binding:"required"`
-	StartDate      string  `json:"start_date" binding:"required"`
-	EndDate        *string `json:"end_date"`
-	IsActive       *bool   `json:"is_active"`
+	Name      string  `json:"name" binding:"required,max=20"`
+	Semester  int16   `json:"semester" binding:"required"`
+	StartDate string  `json:"start_date" binding:"required"`
+	EndDate   *string `json:"end_date"`
+	IsActive  *bool   `json:"is_active"`
 }
 
 // UpdateAcademicYearRequest adalah payload PATCH /academic-years/{id}.
 type UpdateAcademicYearRequest struct {
-	Name           *string    `json:"name"`
-	ActiveSemester *string    `json:"active_semester"`
-	StartDate      *string    `json:"start_date"`
-	EndDate        *string    `json:"end_date"`
-	ClearEndDate   bool       `json:"clear_end_date"`
-	IsActive       *bool      `json:"is_active"`
-	UpdatedAt      *time.Time `json:"updated_at" binding:"required"`
+	Name         *string    `json:"name"`
+	Semester     *int16     `json:"semester"`
+	StartDate    *string    `json:"start_date"`
+	EndDate      *string    `json:"end_date"`
+	ClearEndDate bool       `json:"clear_end_date"`
+	IsActive     *bool      `json:"is_active"`
+	UpdatedAt    *time.Time `json:"updated_at" binding:"required"`
 }
 
 // =============================================================================
@@ -110,10 +110,10 @@ type ClassListFilter struct {
 
 // ClassAcademicYearSummary adalah ringkasan tahun ajaran pada response kelas.
 type ClassAcademicYearSummary struct {
-	ID             int64  `json:"id"`
-	Name           string `json:"name"`
-	ActiveSemester string `json:"active_semester"`
-	IsActive       bool   `json:"is_active"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Semester int16  `json:"semester"`
+	IsActive bool   `json:"is_active"`
 }
 
 // ClassWaliKelasSummary adalah ringkasan akun wali kelas pada response kelas.
@@ -125,12 +125,13 @@ type ClassWaliKelasSummary struct {
 
 // ClassStudentSummary adalah ringkasan anggota siswa pada detail kelas.
 type ClassStudentSummary struct {
-	ID       int64  `json:"id"`
-	UserID   int64  `json:"user_id"`
-	Name     string `json:"name"`
-	Email    string `json:"email"`
-	NISN     string `json:"nisn"`
-	IsActive bool   `json:"is_active"`
+	ID                int64   `json:"id"`
+	UserID            int64   `json:"user_id"`
+	Name              string  `json:"name"`
+	Email             string  `json:"email,omitempty"`
+	NISN              string  `json:"nisn,omitempty"`
+	SiswaIntiPosition *string `json:"siswa_inti_position,omitempty"`
+	IsActive          bool    `json:"is_active"`
 }
 
 // ClassResponse adalah representasi kelas untuk daftar maupun detail.
@@ -263,19 +264,21 @@ type StudentClassSummary struct {
 
 // StudentResponse adalah representasi profil akademik siswa beserta akunnya.
 type StudentResponse struct {
-	ID             int64                `json:"id"`
-	UserID         int64                `json:"user_id"`
-	Name           string               `json:"name"`
-	Email          string               `json:"email"`
-	AvatarURL      *string              `json:"avatar_url,omitempty"`
-	NISN           string               `json:"nisn"`
-	ClassID        *int64               `json:"class_id"`
-	Class          *StudentClassSummary `json:"class,omitempty"`
-	IsActive       bool                 `json:"is_active"`
-	InactiveReason *string              `json:"inactive_reason,omitempty"`
-	DeactivatedAt  *time.Time           `json:"deactivated_at,omitempty"`
-	ArchivedAt     *time.Time           `json:"archived_at,omitempty"`
-	UpdatedAt      time.Time            `json:"updated_at"`
+	ID                int64                `json:"id"`
+	UserID            int64                `json:"user_id"`
+	Name              string               `json:"name"`
+	Email             string               `json:"email"`
+	AvatarURL         *string              `json:"avatar_url,omitempty"`
+	NISN              string               `json:"nisn"`
+	ClassID           *int64               `json:"class_id"`
+	Class             *StudentClassSummary `json:"class,omitempty"`
+	SiswaIntiPosition *string              `json:"siswa_inti_position"`
+	ClassUnassignedAt *time.Time           `json:"class_unassigned_at"`
+	IsActive          bool                 `json:"is_active"`
+	InactiveReason    *string              `json:"inactive_reason,omitempty"`
+	DeactivatedAt     *time.Time           `json:"deactivated_at,omitempty"`
+	ArchivedAt        *time.Time           `json:"archived_at,omitempty"`
+	UpdatedAt         time.Time            `json:"updated_at"`
 }
 
 // StudentListResponse adalah payload daftar siswa berhalaman.

@@ -13,11 +13,11 @@ import (
 
 // AcademicYearListParams adalah parameter query daftar tahun ajaran.
 type AcademicYearListParams struct {
-	Page           int
-	Limit          int
-	Q              string
-	IsActive       *bool
-	ActiveSemester string
+	Page     int
+	Limit    int
+	Q        string
+	IsActive *bool
+	Semester *int16
 }
 
 // AcademicYearRepository menangani query tabel academic_years (Epic 3 F3.5).
@@ -64,6 +64,21 @@ func (r *AcademicYearRepository) FindActive() (*models.AcademicYear, error) {
 	return &year, nil
 }
 
+// FindContainingDate mencari tahun ajaran yang mencakup tanggal tertentu.
+// Tahun ajaran aktif diprioritaskan bila ada lebih dari satu yang cocok.
+func (r *AcademicYearRepository) FindContainingDate(date time.Time) (*models.AcademicYear, error) {
+	var year models.AcademicYear
+	dateStr := date.Format("2006-01-02")
+	err := r.db.
+		Where("start_date <= ? AND (end_date IS NULL OR end_date >= ?)", dateStr, dateStr).
+		Order("is_active DESC, start_date DESC, id DESC").
+		First(&year).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	return &year, nil
+}
+
 // ExistsByName memeriksa apakah nama tahun ajaran sudah dipakai (case-insensitive).
 func (r *AcademicYearRepository) ExistsByName(name string, excludeID int64) (bool, error) {
 	var count int64
@@ -87,8 +102,8 @@ func (r *AcademicYearRepository) List(params AcademicYearListParams) ([]models.A
 		if params.IsActive != nil {
 			query = query.Where("is_active = ?", *params.IsActive)
 		}
-		if sem := strings.TrimSpace(params.ActiveSemester); sem != "" {
-			query = query.Where("active_semester = ?", sem)
+		if params.Semester != nil {
+			query = query.Where("semester = ?", *params.Semester)
 		}
 		return query
 	}

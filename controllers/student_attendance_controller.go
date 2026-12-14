@@ -81,6 +81,34 @@ func (ctrl *StudentAttendanceController) SubmitScheduleAttendances(c *gin.Contex
 	utils.SuccessResponse(c, http.StatusCreated, utils.CodeAttendanceRecorded, "Absensi siswa berhasil disimpan", resp)
 }
 
+// SubmitScheduleAttendancesFallback menangani
+// POST /api/v1/schedules/:id/attendances/fallback (F5.2).
+func (ctrl *StudentAttendanceController) SubmitScheduleAttendancesFallback(c *gin.Context) {
+	actorID, ok := currentActorID(c)
+	if !ok {
+		return
+	}
+	actorRoles, _ := middlewares.CurrentRoles(c)
+
+	scheduleID, ok := parseUserID(c)
+	if !ok {
+		return
+	}
+
+	var req dto.SubmitScheduleAttendancesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(utils.NewValidationError(utils.FormatValidationErrors(err)))
+		return
+	}
+
+	resp, err := ctrl.service.SubmitScheduleAttendancesFallback(c.Request.Context(), actorID, actorRoles, scheduleID, req)
+	if err != nil {
+		c.Error(err)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusCreated, utils.CodeAttendanceRecorded, "Absensi siswa fallback berhasil disimpan", resp)
+}
+
 // UpdateAttendance menangani PATCH /api/v1/attendances/:id (F5.3).
 func (ctrl *StudentAttendanceController) UpdateAttendance(c *gin.Context) {
 	actorID, ok := currentActorID(c)
@@ -409,6 +437,7 @@ func (ctrl *StudentAttendanceController) UploadPermissionLetter(c *gin.Context) 
 			payload.StudentID = parsedID
 		}
 		payload.Type = strings.TrimSpace(c.PostForm("type"))
+		payload.LetterDate = strings.TrimSpace(c.PostForm("letter_date"))
 		payload.EvidenceFileURL = strings.TrimSpace(c.PostForm("evidence_file_url"))
 		if rawNote := strings.TrimSpace(c.PostForm("note")); rawNote != "" {
 			payload.Note = &rawNote
@@ -463,13 +492,14 @@ func (ctrl *StudentAttendanceController) ListPermissionLetters(c *gin.Context) {
 	}
 
 	filter := dto.PermissionLetterListFilter{
-		Page:      page,
-		Limit:     limit,
-		DateFrom:  strings.TrimSpace(c.Query("date_from")),
-		DateTo:    strings.TrimSpace(c.Query("date_to")),
-		ClassID:   classID,
-		StudentID: studentID,
-		Type:      strings.TrimSpace(c.Query("type")),
+		Page:       page,
+		Limit:      limit,
+		LetterDate: strings.TrimSpace(c.Query("letter_date")),
+		DateFrom:   strings.TrimSpace(c.Query("date_from")),
+		DateTo:     strings.TrimSpace(c.Query("date_to")),
+		ClassID:    classID,
+		StudentID:  studentID,
+		Type:       strings.TrimSpace(c.Query("type")),
 	}
 
 	resp, err := ctrl.service.ListPermissionLetters(c.Request.Context(), actorID, actorRoles, filter)

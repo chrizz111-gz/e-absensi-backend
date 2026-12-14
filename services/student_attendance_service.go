@@ -38,6 +38,7 @@ type StudentAttendanceService struct {
 	classes            *repositories.ClassRepository
 	teachers           *repositories.TeacherRepository
 	students           *repositories.StudentRepository
+	permissions        *repositories.PermissionRepository
 	audit              AuditLogger
 	leaveListeners     []LeaveRequestActivitySyncListener
 	now                func() time.Time
@@ -67,6 +68,7 @@ func NewStudentAttendanceService(db *gorm.DB, audit AuditLogger, teacherAttServi
 		classes:            repositories.NewClassRepository(db),
 		teachers:           repositories.NewTeacherRepository(db),
 		students:           repositories.NewStudentRepository(db),
+		permissions:        repositories.NewPermissionRepository(db),
 		audit:              audit,
 		now:                time.Now,
 	}
@@ -191,6 +193,17 @@ func (s *StudentAttendanceService) GetAttendanceForm(ctx context.Context, actorI
 // jadwal pelajaran oleh Guru Mapel (F5.1) atau Fallback Wali Kelas (F5.2),
 // lalu menjalankan perhitungan ulang akumulasi Alpha harian (F5.10).
 func (s *StudentAttendanceService) SubmitScheduleAttendances(ctx context.Context, actorID int64, actorRoles []string, scheduleID int64, req dto.SubmitScheduleAttendancesRequest) (*dto.SubmitScheduleAttendancesResponse, error) {
+	return s.submitScheduleAttendances(ctx, actorID, actorRoles, scheduleID, req, false)
+}
+
+// SubmitScheduleAttendancesFallback menangani POST /api/v1/schedules/:id/attendances/fallback
+// (F5.2). Hanya Wali Kelas pemilik jadwal yang boleh mengisi, setelah jam pelajaran
+// selesai, guru tidak hadir, dan masih dalam batas 7 hari kalender.
+func (s *StudentAttendanceService) SubmitScheduleAttendancesFallback(ctx context.Context, actorID int64, actorRoles []string, scheduleID int64, req dto.SubmitScheduleAttendancesRequest) (*dto.SubmitScheduleAttendancesResponse, error) {
+	return s.submitScheduleAttendances(ctx, actorID, actorRoles, scheduleID, req, true)
+}
+
+func (s *StudentAttendanceService) submitScheduleAttendances(ctx context.Context, actorID int64, actorRoles []string, scheduleID int64, req dto.SubmitScheduleAttendancesRequest, requireFallback bool) (*dto.SubmitScheduleAttendancesResponse, error) {
 	_ = s.teacherAttService.SyncExpiredUnconfirmedSchedules(ctx)
 
 	if len(req.Items) == 0 {
@@ -219,6 +232,9 @@ func (s *StudentAttendanceService) SubmitScheduleAttendances(ctx context.Context
 	}
 	if !canSubmit {
 		return nil, utils.ErrAttendanceFormNotAvailable
+	}
+	if requireFallback && source != models.StudentAttendanceSourceFallbackWaliKelas {
+		return nil, utils.ErrForbidden.WithMessage("Endpoint fallback hanya dapat digunakan oleh Wali Kelas setelah jam pelajaran selesai tanpa kehadiran guru")
 	}
 
 	alreadySubmitted, err := s.attendances.HasManualChecklistSubmission(scheduleID)
@@ -319,9 +335,7 @@ func (s *StudentAttendanceService) SubmitScheduleAttendances(ctx context.Context
 						notePtr = &trimmed
 					}
 				}
-			}
-
-			if approvedLR, hasApproved := approvedLeaveByStudent[st.ID]; hasApproved {
+			} else if approvedLR, hasApproved := approvedLeaveByStudent[st.ID]; hasApproved {
 				status = approvedLR.Type
 				recSource = models.StudentAttendanceSourceAutoFromLeaveRequest
 			}
@@ -331,7 +345,8 @@ func (s *StudentAttendanceService) SubmitScheduleAttendances(ctx context.Context
 				StudentID:  st.ID,
 				Status:     status,
 				Source:     recSource,
-				RecordedBy: actorID,
+				CreatedBy:  actorID,
+				UpdatedBy:  actorID,
 				Note:       notePtr,
 				UpdatedAt:  now,
 			}
@@ -428,6 +443,9 @@ func (s *StudentAttendanceService) resolveScheduleFormAccess(
 			if !s.hasScheduleEnded(schedule) {
 				return "", false, utils.ErrAttendanceFormNotAvailable.WithMessage("Input absensi fallback Wali Kelas baru terbuka setelah jam pelajaran selesai tanpa kehadiran guru")
 			}
+			if !s.isWithinFallbackWindow(schedule) {
+				return "", false, utils.ErrFallbackWindowExpired
+			}
 			return models.StudentAttendanceSourceFallbackWaliKelas, true, nil
 		}
 	}
@@ -442,6 +460,15 @@ func (s *StudentAttendanceService) resolveScheduleFormAccess(
 	}
 
 	return "", false, utils.ErrAttendanceFormNotAvailable
+}
+
+// isWithinFallbackWindow memastikan tanggal jadwal tidak lebih lama dari 7 hari
+// kalender ke belakang (hari ini dan maksimal H-7 masih diperbolehkan).
+func (s *StudentAttendanceService) isWithinFallbackWindow(schedule *models.Schedule) bool {
+	now := s.now().In(jakartaLocation())
+	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
+	schedDate := time.Date(schedule.ScheduleDate.Year(), schedule.ScheduleDate.Month(), schedule.ScheduleDate.Day(), 0, 0, 0, 0, jakartaLocation())
+	return !schedDate.Before(todayDate.AddDate(0, 0, -7))
 }
 
 func (s *StudentAttendanceService) hasScheduleEnded(schedule *models.Schedule) bool {
@@ -514,11 +541,17 @@ func (s *StudentAttendanceService) UpdateAttendance(ctx context.Context, actorID
 			return err
 		}
 
+		nextSource := models.StudentAttendanceSourceManualEdit
+		if locked.Source == models.AttendanceSourceManualGuru &&
+			locked.CreatedBy == actorID &&
+			!hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum, models.RoleWaliKelas) {
+			nextSource = models.AttendanceSourceManualGuru
+		}
 		updates := map[string]interface{}{
-			"status":      targetStatus,
-			"source":      models.StudentAttendanceSourceManualEdit,
-			"recorded_by": actorID,
-			"updated_at":  now,
+			"status":     targetStatus,
+			"source":     nextSource,
+			"updated_by": actorID,
+			"updated_at": now,
 		}
 		if req.Note != nil {
 			updates["note"] = notePtr
@@ -591,9 +624,9 @@ func (s *StudentAttendanceService) authorizeAttendanceEdit(actorID int64, actorR
 		}
 	}
 
-	// Guru Mapel hanya dapat mengedit ceklis yang ia input sendiri (recorded_by) DAN pada hari yang sama.
+	// Guru Mapel hanya dapat mengedit ceklis yang ia input sendiri (created_by) DAN pada hari yang sama.
 	if hasAnyRole(actorRoles, models.RoleGuruMapel) {
-		if rec.RecordedBy != actorID {
+		if rec.CreatedBy != actorID {
 			return utils.ErrForbidden.WithMessage("Guru Mapel hanya dapat mengubah absensi yang diinput oleh dirinya sendiri")
 		}
 		now := s.now().In(jakartaLocation())
@@ -917,11 +950,34 @@ func (s *StudentAttendanceService) SubmitLeaveRequest(ctx context.Context, actor
 		return nil, utils.ErrLeaveRequestDeadlinePassed
 	}
 
-	exists, err := s.attendances.ExistsLeaveRequestForStudentDate(student.ID, targetDate)
+	// F5.6: Pengajuan hanya dapat dilakukan bila ada jadwal KBM aktif atau
+	// kegiatan sekolah wajib. Hari libur aktif tidak dianggap hari KBM, namun
+	// kegiatan sekolah wajib pada hari libur tetap memperbolehkan pengajuan.
+	isHoliday, err := s.attendances.IsSchoolHoliday(targetDate)
 	if err != nil {
 		return nil, utils.ErrInternal
 	}
-	if exists {
+	lessonSchedules, err := s.attendances.FindLessonSchedulesByClassAndDate(*student.ClassID, targetDate)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+	hasActivity, err := s.attendances.HasMandatorySchoolActivityOnDate(*student.ClassID, targetDate)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+	hasActiveLesson := !isHoliday && len(lessonSchedules) > 0
+	if !hasActiveLesson && !hasActivity {
+		return nil, utils.ErrNoActiveScheduleOnDate
+	}
+
+	existing, err := s.attendances.FindActiveLeaveRequestForStudentDate(student.ID, targetDate)
+	if err != nil && !errors.Is(err, repositories.ErrNotFound) {
+		return nil, utils.ErrInternal
+	}
+	if existing != nil {
+		if existing.Status == models.LeaveRequestStatusDisetujui {
+			return nil, utils.ErrLeaveRequestAlreadyApproved
+		}
 		return nil, utils.ErrLeaveRequestAlreadyActive
 	}
 
@@ -1014,8 +1070,8 @@ func (s *StudentAttendanceService) reviewLeaveRequest(ctx context.Context, actor
 			return utils.ErrInternal
 		}
 
-		// Hanya Wali Kelas dari kelas pengajuan (atau Admin dalam kondisi darurat bila punya permission) yang boleh memverifikasi.
-		if !containsInt64(waliClassIDs, locked.ClassID) && !hasAnyRole(actorRoles, models.RoleAdmin) {
+		// Hanya Wali Kelas dari kelas pengajuan yang boleh memverifikasi (F5.7).
+		if !containsInt64(waliClassIDs, locked.ClassID) {
 			return utils.ErrForbidden.WithMessage("Anda hanya dapat memverifikasi pengajuan izin/sakit siswa di kelas perwalian Anda")
 		}
 
@@ -1048,10 +1104,11 @@ func (s *StudentAttendanceService) reviewLeaveRequest(ctx context.Context, actor
 				StudentID:  locked.StudentID,
 				Status:     attendanceStatus,
 				Source:     models.StudentAttendanceSourceAutoFromLeaveRequest,
-				RecordedBy: actorID,
+				CreatedBy:  actorID,
+				UpdatedBy:  actorID,
 				UpdatedAt:  now,
 			}
-			if err := txAtt.UpsertStudentAttendance(rec); err != nil {
+			if err := txAtt.UpsertStudentAttendanceFromLeave(rec); err != nil {
 				return err
 			}
 		}
@@ -1295,9 +1352,21 @@ func (s *StudentAttendanceService) UploadPermissionLetter(ctx context.Context, a
 		return nil, utils.ErrStudentOutOfScope.WithMessage("Siswa Inti hanya dapat mengunggah surat izin untuk siswa di kelas yang sama")
 	}
 
+	now := s.now().In(jakartaLocation())
+	letterDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
+	if strings.TrimSpace(req.LetterDate) != "" {
+		parsedDate, err := parseDateField("letter_date", req.LetterDate)
+		if err != nil {
+			return nil, err
+		}
+		letterDate = parsedDate
+	}
+
 	record := &models.PermissionLetter{
 		StudentID:       targetStudent.ID,
+		ClassID:         *targetStudent.ClassID,
 		Type:            letterType,
+		LetterDate:      letterDate,
 		UploadedBy:      actorID,
 		EvidenceFileURL: evidenceURL,
 		Note:            notePtr,
@@ -1351,6 +1420,15 @@ func (s *StudentAttendanceService) ListPermissionLetters(ctx context.Context, ac
 		return nil, err
 	}
 
+	var letterDate time.Time
+	if strings.TrimSpace(filter.LetterDate) != "" {
+		parsed, err := parseDateField("letter_date", filter.LetterDate)
+		if err != nil {
+			return nil, err
+		}
+		letterDate = parsed
+	}
+
 	dateFrom, dateTo, err := s.resolveOptionalDateFilter("", filter.DateFrom, filter.DateTo)
 	if err != nil {
 		return nil, err
@@ -1362,17 +1440,23 @@ func (s *StudentAttendanceService) ListPermissionLetters(ctx context.Context, ac
 	}
 
 	params := repositories.PermissionLetterListParams{
-		Page:      page,
-		Limit:     limit,
-		DateFrom:  dateFrom,
-		DateTo:    dateTo,
-		ClassID:   filter.ClassID,
-		StudentID: filter.StudentID,
-		Type:      tp,
+		Page:       page,
+		Limit:      limit,
+		LetterDate: letterDate,
+		DateFrom:   dateFrom,
+		DateTo:     dateTo,
+		ClassID:    filter.ClassID,
+		StudentID:  filter.StudentID,
+		Type:       tp,
 	}
 
-	if hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum, models.RoleWakaKesiswaan, models.RoleGuruMapel) {
-		// Dapat melihat surat izin sesuai filter.
+	canViewAll, err := s.permissions.UserHasPermission(actorID, models.PermissionPermissionLetterViewAll)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+
+	if canViewAll || hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum, models.RoleWakaKesiswaan, models.RoleGuruMapel) {
+		// Dapat melihat surat izin lintas kelas sesuai filter (termasuk Waka Kurikulum via permission_letter.view_all).
 	} else if hasAnyRole(actorRoles, models.RoleWaliKelas) {
 		waliClassIDs, err := s.classes.FindIDsByWaliKelas(actorID)
 		if err != nil {
@@ -1497,7 +1581,6 @@ func (s *StudentAttendanceService) ListAlphaWarnings(ctx context.Context, actorI
 			Student:        stSummary,
 			AcademicYearID: items[i].AcademicYearID,
 			Threshold:      items[i].Threshold,
-			AlphaDays:      items[i].AlphaDays,
 			TriggeredAt:    items[i].TriggeredAt,
 		})
 	}
@@ -1563,22 +1646,19 @@ func (s *StudentAttendanceService) recomputeStudentAlphaOnDateTx(
 		return err
 	}
 
-	// Jika melintasi ambang 3, 5, atau 9 hari dari bawah ke atas, catat ke alpha_warning_logs + activity_logs.
+	// F5.10: Ambang peringatan baku >= 3, >= 5, >= 9 hari dalam 1 Tahun Ajaran aktif (maks 1x per ambang tanpa re-trigger).
 	for _, threshold := range alphaWarningThresholds {
-		if beforeAlphaDays < threshold && afterAlphaDays >= threshold {
-			warnRec := &models.AlphaWarningLog{
-				StudentID:      studentID,
-				AcademicYearID: academicYearID,
-				Threshold:      threshold,
-				AlphaDays:      afterAlphaDays,
-				TriggeredAt:    now,
-			}
-			if err := txAtt.CreateAlphaWarningLog(warnRec); err != nil {
+		if afterAlphaDays >= threshold {
+			warnID, err := txAtt.CreateAlphaWarningLogIfAbsent(studentID, academicYearID, threshold, now)
+			if err != nil {
 				return err
+			}
+			if warnID == 0 {
+				continue
 			}
 
 			snapshot, err := marshalAuditSnapshot(map[string]interface{}{
-				"warning_id":        warnRec.ID,
+				"warning_id":        warnID,
 				"student_id":        studentID,
 				"class_id":          classID,
 				"academic_year_id":  academicYearID,
@@ -1591,11 +1671,14 @@ func (s *StudentAttendanceService) recomputeStudentAlphaOnDateTx(
 				return err
 			}
 			if err := s.audit.LogTx(ctx, tx, AuditEvent{
-				ActorID:    0, // NULL = proses otomatis sistem (F5.10)
-				TargetType: TargetTypeAlphaWarning,
-				TargetID:   warnRec.ID,
-				Action:     ActionAlphaWarningTriggered,
-				Snapshot:   snapshot,
+				IsSystemActor:     true,
+				TargetType:        TargetTypeAlphaWarning,
+				TargetID:          warnID,
+				TargetDescription: fmt.Sprintf("Peringatan Alpha %d hari (Student#%d)", threshold, studentID),
+				Action:            ActionAlphaWarningTriggered,
+				EpicSource:        EpicSourceAbsensiSiswa,
+				Snapshot:          snapshot,
+				IdempotencyKey:    fmt.Sprintf("alpha_warning:%d:%d:%d", studentID, academicYearID, threshold),
 			}); err != nil {
 				return err
 			}
@@ -1866,9 +1949,9 @@ func toStudentAttendanceResponse(rec *models.StudentAttendance) dto.StudentAtten
 		AcademicYearID: rec.AcademicYearID,
 		Status:         rec.Status,
 		Source:         rec.Source,
-		RecordedBy:     rec.RecordedBy,
+		CreatedBy:      rec.CreatedBy,
+		UpdatedBy:      rec.UpdatedBy,
 		Note:           rec.Note,
-		Version:        rec.Version,
 		UpdatedAt:      rec.UpdatedAt,
 	}
 	if rec.Schedule.ID > 0 {
@@ -1937,7 +2020,9 @@ func toPermissionLetterResponse(rec *models.PermissionLetter) dto.PermissionLett
 	resp := dto.PermissionLetterResponse{
 		ID:              rec.ID,
 		StudentID:       rec.StudentID,
+		ClassID:         rec.ClassID,
 		Type:            rec.Type,
+		LetterDate:      rec.LetterDate.Format(dateFormatYYYYMMDD),
 		UploadedBy:      rec.UploadedBy,
 		EvidenceFileURL: rec.EvidenceFileURL,
 		Note:            rec.Note,

@@ -72,7 +72,7 @@ func NewValidationError(errs []FieldError) *AppError {
 var (
 	ErrInvalidCredentials = NewAppError(http.StatusUnauthorized, CodeInvalidCredentials, "Email/username atau password salah")
 	ErrAccountInactive    = NewAppError(http.StatusForbidden, CodeAccountInactive, "Akun tidak aktif, hubungi admin")
-	ErrAccountLocked      = NewAppError(http.StatusTooManyRequests, CodeAccountLocked, "Akun terkunci sementara karena percobaan login berlebih")
+	ErrAccountLocked      = NewAppError(http.StatusLocked, CodeAccountLocked, "Akun terkunci sementara karena percobaan login berlebih")
 	ErrUnauthorized       = NewAppError(http.StatusUnauthorized, CodeUnauthorized, "Autentikasi diperlukan atau token tidak valid")
 	ErrTokenExpired       = NewAppError(http.StatusUnauthorized, CodeTokenExpired, "Token telah kedaluwarsa")
 	ErrSessionRevoked     = NewAppError(http.StatusUnauthorized, CodeSessionRevoked, "Sesi tidak valid atau telah berakhir")
@@ -109,13 +109,20 @@ var (
 	ErrStudentNotFound           = NewAppError(http.StatusNotFound, CodeStudentNotFound, "Data siswa tidak ditemukan")
 
 	// Epic 4 - Schedule Management
-	ErrImportFileInvalid       = NewAppError(http.StatusUnprocessableEntity, CodeImportFileInvalid, "File Excel tidak valid atau format kolom tidak sesuai template")
-	ErrImportNotValidated      = NewAppError(http.StatusUnprocessableEntity, CodeImportNotValidated, "Token import tidak valid atau telah kedaluwarsa, silakan ulangi preview")
-	ErrScheduleNotFound        = NewAppError(http.StatusNotFound, CodeScheduleNotFound, "Jadwal tidak ditemukan")
-	ErrScheduleSlotConflict    = NewAppError(http.StatusConflict, CodeScheduleSlotConflict, "Jadwal bentrok pada kelas atau guru di tanggal dan jam tersebut")
-	ErrScheduleAlreadyActivity = NewAppError(http.StatusConflict, CodeScheduleAlreadyActivity, "Jadwal ini sudah berstatus kegiatan")
-	ErrScheduleAlreadyLesson   = NewAppError(http.StatusConflict, CodeScheduleAlreadyLesson, "Jadwal ini sudah berstatus pelajaran")
-	ErrScheduleInUse           = NewAppError(http.StatusConflict, CodeScheduleInUse, "Jadwal tidak dapat diubah atau dihapus karena sudah memiliki data absensi atau jurnal terkait")
+	ErrImportFileInvalid        = NewAppError(http.StatusUnprocessableEntity, CodeImportFileInvalid, "File Excel tidak valid atau format kolom tidak sesuai template")
+	ErrImportNotValidated       = NewAppError(http.StatusUnprocessableEntity, CodeImportNotValidated, "Token import tidak valid atau telah kedaluwarsa, silakan ulangi preview")
+	ErrScheduleNotFound         = NewAppError(http.StatusNotFound, CodeScheduleNotFound, "Jadwal tidak ditemukan")
+	ErrScheduleSlotConflict     = NewAppError(http.StatusConflict, CodeScheduleSlotConflict, "Jadwal bentrok pada kelas atau guru di tanggal dan jam tersebut")
+	ErrScheduleAlreadyActivity  = NewAppError(http.StatusConflict, CodeScheduleAlreadyActivity, "Jadwal ini sudah berstatus kegiatan")
+	ErrScheduleAlreadyLesson    = NewAppError(http.StatusConflict, CodeScheduleAlreadyLesson, "Jadwal ini sudah berstatus pelajaran")
+	ErrScheduleInUse            = NewAppError(http.StatusConflict, CodeScheduleInUse, "Jadwal tidak dapat diubah atau dihapus karena sudah memiliki data absensi atau jurnal terkait")
+	ErrScheduleTemplateNotFound = NewAppError(http.StatusNotFound, CodeScheduleTemplateNotFound, "Pola jadwal mingguan tidak ditemukan")
+	ErrScheduleTemplateConflict = NewAppError(http.StatusConflict, CodeScheduleTemplateConflict, "Pola jadwal bentrok pada kelas atau guru di hari dan jam tersebut")
+	ErrSchoolHolidayNotFound    = NewAppError(http.StatusNotFound, CodeSchoolHolidayNotFound, "Hari libur tidak ditemukan")
+	ErrSchoolHolidayConflict    = NewAppError(http.StatusConflict, CodeSchoolHolidayConflict, "Hari libur pada tanggal tersebut sudah terdaftar")
+	ErrSchoolHolidaySyncFailed  = NewAppError(http.StatusBadGateway, CodeSchoolHolidaySyncFailed, "Gagal mengambil kalender libur nasional")
+	ErrSchoolActivityNotFound   = NewAppError(http.StatusNotFound, CodeSchoolActivityNotFound, "Kegiatan sekolah tidak ditemukan")
+	ErrSchoolActivityInUse      = NewAppError(http.StatusConflict, CodeSchoolActivityInUse, "Kegiatan sekolah tidak dapat dihapus karena sudah memiliki data absensi kegiatan")
 
 	// Epic 5 - Student Attendance
 	ErrAttendanceFormNotAvailable  = NewAppError(http.StatusForbidden, CodeAttendanceFormNotAvailable, "Form absensi belum terbuka untuk jadwal ini")
@@ -123,7 +130,10 @@ var (
 	ErrAttendanceNotFound          = NewAppError(http.StatusNotFound, CodeAttendanceNotFound, "Data absensi siswa tidak ditemukan")
 	ErrLeaveRequestDeadlinePassed  = NewAppError(http.StatusUnprocessableEntity, CodeLeaveRequestDeadlinePassed, "Batas waktu pengajuan izin/sakit hari ini telah lewat (maksimal pukul 09:00 WIB)")
 	ErrLeaveRequestAlreadyActive   = NewAppError(http.StatusConflict, CodeLeaveRequestAlreadyActive, "Siswa sudah memiliki pengajuan izin/sakit untuk tanggal ini")
+	ErrLeaveRequestAlreadyApproved = NewAppError(http.StatusConflict, CodeLeaveRequestAlreadyApproved, "Pengajuan izin/sakit ini sudah disetujui")
 	ErrLeaveRequestAlreadyReviewed = NewAppError(http.StatusConflict, CodeLeaveRequestAlreadyReviewed, "Pengajuan izin/sakit ini sudah diproses dan bersifat final")
+	ErrFallbackWindowExpired       = NewAppError(http.StatusUnprocessableEntity, CodeFallbackWindowExpired, "Batas waktu input absensi fallback Wali Kelas adalah 7 hari kalender sejak tanggal jadwal")
+	ErrNoActiveScheduleOnDate      = NewAppError(http.StatusUnprocessableEntity, CodeNoActiveScheduleOnDate, "Tidak ada jadwal pelajaran aktif pada tanggal tersebut")
 	ErrLeaveRequestNotFound        = NewAppError(http.StatusNotFound, CodeLeaveRequestNotFound, "Pengajuan izin/sakit tidak ditemukan")
 	ErrEvidenceFileRequired        = NewAppError(http.StatusUnprocessableEntity, CodeEvidenceFileRequired, "Bukti foto atau dokumen PDF wajib dilampirkan")
 	ErrEvidenceFileInvalid         = NewAppError(http.StatusUnprocessableEntity, CodeEvidenceFileInvalid, "Format atau ukuran file bukti tidak valid (hanya JPG, PNG, WEBP, atau PDF maksimal 5 MB)")
@@ -132,20 +142,42 @@ var (
 
 	// Epic 6 - Teacher Attendance & QR
 	ErrQRCodeExpired                    = NewAppError(http.StatusBadRequest, CodeQRCodeExpired, "QR Code atau kode cadangan sudah kedaluwarsa, silakan generate ulang")
+	ErrQRExpired                        = NewAppError(http.StatusUnprocessableEntity, CodeQRExpired, "Jadwal pelajaran sudah berakhir sehingga QR tidak dapat dikonfirmasi lagi")
 	ErrQRCodeInvalid                    = NewAppError(http.StatusBadRequest, CodeQRCodeInvalid, "QR Code atau kode cadangan tidak valid")
 	ErrTeacherAttendanceAlreadyRecorded = NewAppError(http.StatusConflict, CodeTeacherAttendanceAlreadyRecorded, "Kehadiran guru untuk jadwal ini sudah tercatat")
 	ErrTeacherAttendanceNotFound        = NewAppError(http.StatusNotFound, CodeTeacherAttendanceNotFound, "Data kehadiran guru tidak ditemukan")
 	ErrScheduleTypeNotSupported         = NewAppError(http.StatusUnprocessableEntity, CodeScheduleTypeNotSupported, "Operasi ini hanya berlaku untuk jadwal bertipe pelajaran")
 	ErrScheduleNotActive                = NewAppError(http.StatusUnprocessableEntity, CodeScheduleNotActive, "Tidak ada jadwal pelajaran yang sedang berlangsung saat ini")
+	ErrScheduleWindowClosed             = NewAppError(http.StatusUnprocessableEntity, CodeScheduleWindowClosed, "Jadwal pelajaran sudah berakhir sehingga konfirmasi tidak dapat dilakukan")
 	ErrReasonRequired                   = NewAppError(http.StatusUnprocessableEntity, CodeReasonRequired, "Alasan koreksi wajib diisi")
 
 	// Epic 7 - Teaching Journal
 	ErrJournalNotFound         = NewAppError(http.StatusNotFound, CodeJournalNotFound, "Jurnal mengajar tidak ditemukan")
 	ErrJournalAlreadyExists    = NewAppError(http.StatusConflict, CodeJournalAlreadyExists, "Jurnal mengajar untuk jadwal ini sudah pernah diisi")
 	ErrJournalEditWindowClosed = NewAppError(http.StatusForbidden, CodeJournalEditWindowClosed, "Batas waktu pengisian atau perubahan jurnal hanya diizinkan pada hari yang sama dengan tanggal jadwal")
+	ErrScheduleNotYetStarted   = NewAppError(http.StatusUnprocessableEntity, CodeScheduleNotYetStarted, "Jadwal hari depan belum dapat diisi jurnalnya")
 
 	// Epic 8 - School Activity Attendance
 	ErrActivityAttendanceNotFound = NewAppError(http.StatusNotFound, CodeActivityAttendanceNotFound, "Data absensi kegiatan tidak ditemukan")
+	ErrActivityNotFound           = NewAppError(http.StatusNotFound, CodeActivityNotFound, "Kegiatan sekolah tidak ditemukan")
+	ErrClassNotPartOfActivity     = NewAppError(http.StatusUnprocessableEntity, CodeClassNotPartOfActivity, "Kelas tidak terdaftar sebagai peserta kegiatan sekolah ini")
+	ErrNoDataToExport             = NewAppError(http.StatusUnprocessableEntity, CodeNoDataToExport, "Tidak ada data absensi kegiatan yang sesuai dengan filter untuk diekspor")
+
+	// Epic 9 & Audit Log & Leave
+	ErrWaliKelasConflict             = NewAppError(http.StatusConflict, CodeWaliKelasConflict, "Guru/user ini sudah menjadi Wali Kelas aktif pada kelas lain")
+	ErrUserAlreadyWaliKelasElsewhere = NewAppError(http.StatusConflict, CodeUserAlreadyWaliKelasElsewhere, "User ini sudah menjadi Wali Kelas pada kelas lain")
+	ErrInvalidWaliKelasCandidate     = NewAppError(http.StatusUnprocessableEntity, CodeInvalidWaliKelasCandidate, "Kandidat Wali Kelas harus guru aktif atau user aktif yang memenuhi syarat")
+	ErrUserInactive                  = NewAppError(http.StatusUnprocessableEntity, CodeUserInactive, "User tidak aktif sehingga tidak dapat ditugaskan")
+	ErrClassInactive                 = NewAppError(http.StatusUnprocessableEntity, CodeClassInactive, "Kelas tidak aktif sehingga tidak dapat diubah anggotanya")
+	ErrStudentAlreadyHasClass        = NewAppError(http.StatusConflict, CodeStudentAlreadyHasClass, "Siswa sudah terdaftar di kelas lain")
+	ErrStudentInactive               = NewAppError(http.StatusUnprocessableEntity, CodeStudentInactive, "Siswa tidak aktif sehingga tidak dapat ditambahkan ke kelas")
+	ErrStudentNotClassMember         = NewAppError(http.StatusUnprocessableEntity, CodeStudentNotClassMember, "Siswa bukan anggota kelas tersebut")
+	ErrPositionAlreadyHeldByOther    = NewAppError(http.StatusConflict, CodePositionAlreadyHeldByOther, "Siswa sudah menduduki jabatan Siswa Inti lain di kelas ini")
+	ErrSiswaIntiSlotEmpty            = NewAppError(http.StatusNotFound, CodeSiswaIntiSlotEmpty, "Jabatan Siswa Inti tersebut belum ditempati siswa")
+	ErrSiswaIntiTaken                = NewAppError(http.StatusConflict, CodeSiswaIntiTaken, "Jabatan Siswa Inti ini sudah ditempati siswa lain di kelas tersebut")
+	ErrLogNotFound                   = NewAppError(http.StatusNotFound, CodeLogNotFound, "Log aktivitas tidak ditemukan")
+	ErrHolidayBlocked                = NewAppError(http.StatusUnprocessableEntity, CodeHolidayBlocked, "Pengajuan izin tidak dapat dilakukan pada hari libur sekolah/nasional")
+	ErrNoScheduleOnDate              = NewAppError(http.StatusUnprocessableEntity, CodeNoScheduleOnDate, "Tidak ada jadwal KBM atau kegiatan sekolah wajib pada tanggal tersebut")
 
 	ErrOTPInvalid       = NewAppError(http.StatusBadRequest, CodeOTPInvalid, "Kode OTP salah")
 	ErrOTPExpired       = NewAppError(http.StatusBadRequest, CodeOTPExpired, "Kode OTP sudah kedaluwarsa, silakan minta kode baru")
@@ -162,4 +194,13 @@ var (
 	ErrGoogleTokenInvalid    = NewAppError(http.StatusUnauthorized, CodeGoogleTokenInvalid, "Token Google tidak valid")
 	ErrGoogleEmailUnverified = NewAppError(http.StatusUnauthorized, CodeGoogleEmailUnverified, "Email Google belum terverifikasi")
 	ErrAccountNotFound       = NewAppError(http.StatusNotFound, CodeAuthAccountNotFound, "Akun belum terdaftar, silakan registrasi terlebih dahulu")
+	ErrPlatformNotSupported  = NewAppError(http.StatusForbidden, CodePlatformNotSupported, "Role akun Anda tidak didukung di platform mobile")
+
+	// Epic 2, 3, 4 & 10
+	ErrRoleInUseActiveSchedule      = NewAppError(http.StatusConflict, CodeRoleInUseActiveSchedule, "Role guru_mapel tidak dapat dicabut karena masih memiliki jadwal aktif pada tahun ajaran berjalan")
+	ErrNIPAlreadyExists             = NewAppError(http.StatusConflict, CodeNIPAlreadyExists, "NIP sudah terdaftar pada guru lain")
+	ErrDateIsHoliday                = NewAppError(http.StatusUnprocessableEntity, CodeDateIsHoliday, "Tanggal yang dipilih merupakan hari libur aktif")
+	ErrInvalidDateRange             = NewAppError(http.StatusUnprocessableEntity, CodeInvalidDateRange, "Rentang tanggal tidak valid")
+	ErrMigrationInProgress          = NewAppError(http.StatusConflict, CodeMigrationInProgress, "Proses migrasi tahun ajaran sedang berjalan")
+	ErrCooldownConfirmationRequired = NewAppError(http.StatusUnprocessableEntity, CodeCooldownConfirmationRequired, "Migrasi terakhir baru dijalankan kurang dari 30 hari lalu; konfirmasi cooldown diperlukan")
 )

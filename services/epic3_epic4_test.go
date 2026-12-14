@@ -40,7 +40,7 @@ func TestResolveDateRangeDefaultsToCurrentWeekAndValidatesOrder(t *testing.T) {
 	assert.Equal(t, utils.CodeValidation, appErr.Code)
 }
 
-func TestToScheduleResponseHidesSubjectWhenActivity(t *testing.T) {
+func TestToScheduleResponseKeepsSubjectWhenActivity(t *testing.T) {
 	actName := "Upacara Bendera"
 	sched := &models.Schedule{
 		ID:           10,
@@ -57,8 +57,9 @@ func TestToScheduleResponseHidesSubjectWhenActivity(t *testing.T) {
 
 	resp := toScheduleResponse(sched)
 	assert.Equal(t, models.ScheduleTypeActivity, resp.Type)
-	assert.Nil(t, resp.SubjectID)
-	assert.Nil(t, resp.Subject)
+	assert.Equal(t, int64(5), resp.SubjectID)
+	require.NotNil(t, resp.Subject)
+	assert.Equal(t, "MTK-10", resp.Subject.Code)
 	assert.Equal(t, int64(3), resp.TeacherID)
 	assert.Equal(t, "07:00", resp.StartTime)
 	assert.Equal(t, "08:00", resp.EndTime)

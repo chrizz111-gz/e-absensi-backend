@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"e-absensi-backend/dto"
+	"e-absensi-backend/middlewares"
 	"e-absensi-backend/services"
 	"e-absensi-backend/utils"
 )
@@ -31,7 +32,10 @@ func (h *SubjectController) List(c *gin.Context) {
 		return
 	}
 
-	result, err := h.subjects.List(c.Request.Context(), dto.SubjectListFilter{
+	actorID, _ := currentActorID(c)
+	roles, _ := middlewares.CurrentRoles(c)
+
+	result, err := h.subjects.List(c.Request.Context(), actorID, roles, dto.SubjectListFilter{
 		Page:     page,
 		Limit:    limit,
 		Q:        parseSearchQuery(c),
@@ -52,7 +56,10 @@ func (h *SubjectController) Get(c *gin.Context) {
 		return
 	}
 
-	result, err := h.subjects.Get(c.Request.Context(), id)
+	actorID, _ := currentActorID(c)
+	roles, _ := middlewares.CurrentRoles(c)
+
+	result, err := h.subjects.Get(c.Request.Context(), actorID, roles, id)
 	if err != nil {
 		c.Error(err)
 		return

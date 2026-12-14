@@ -4,17 +4,17 @@ import "time"
 
 // Konstanta tipe dan status pengajuan izin/sakit pada tabel leave_requests (021).
 const (
-	LeaveTypeIzin        = "izin"
-	LeaveTypeSakit       = "sakit"
+	LeaveTypeIzin         = "izin"
+	LeaveTypeSakit        = "sakit"
 	LeaveRequestTypeIzin  = "izin"
 	LeaveRequestTypeSakit = "sakit"
 
-	LeaveStatusDraft             = "draft"
-	LeaveStatusDisetujui         = "disetujui"
-	LeaveStatusDitolak           = "ditolak"
-	LeaveRequestStatusDraft      = "draft"
-	LeaveRequestStatusDisetujui  = "disetujui"
-	LeaveRequestStatusDitolak    = "ditolak"
+	LeaveStatusDraft            = "draft"
+	LeaveStatusDisetujui        = "disetujui"
+	LeaveStatusDitolak          = "ditolak"
+	LeaveRequestStatusDraft     = "draft"
+	LeaveRequestStatusDisetujui = "disetujui"
+	LeaveRequestStatusDitolak   = "ditolak"
 )
 
 // LeaveRequest merepresentasikan pengajuan Form Izin Tidak Masuk / Form Izin

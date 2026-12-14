@@ -77,6 +77,7 @@ type LeaveRequestListParams struct {
 type PermissionLetterListParams struct {
 	Page               int
 	Limit              int
+	LetterDate         time.Time
 	DateFrom           time.Time
 	DateTo             time.Time
 	ClassID            *int64
@@ -181,20 +182,35 @@ func (r *StudentAttendanceRepository) HasManualChecklistSubmission(scheduleID in
 }
 
 // UpsertStudentAttendance menyimpan atau memperbarui absensi siswa untuk pasangan (schedule_id, student_id).
-// Penting: pada cabang DO UPDATE, kolom immutable (schedule_id, student_id, class_id, academic_year_id)
-// TIDAK disentuh agar mematuhi trigger fn_student_attendances_guard di 020_student_attendances.sql.
 func (r *StudentAttendanceRepository) UpsertStudentAttendance(rec *models.StudentAttendance) error {
 	return r.db.Exec(`
-		INSERT INTO student_attendances (schedule_id, student_id, status, source, recorded_by, note, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO student_attendances (schedule_id, student_id, status, source, created_by, updated_by, note, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (schedule_id, student_id)
 		DO UPDATE SET
 			status = EXCLUDED.status,
 			source = EXCLUDED.source,
-			recorded_by = EXCLUDED.recorded_by,
+			updated_by = EXCLUDED.updated_by,
 			note = EXCLUDED.note,
 			updated_at = EXCLUDED.updated_at
-	`, rec.ScheduleID, rec.StudentID, rec.Status, rec.Source, rec.RecordedBy, rec.Note, rec.UpdatedAt).Error
+	`, rec.ScheduleID, rec.StudentID, rec.Status, rec.Source, rec.CreatedBy, rec.UpdatedBy, rec.Note, rec.UpdatedAt).Error
+}
+
+// UpsertStudentAttendanceFromLeave menimpa absensi siswa dari proses verifikasi
+// Form Izin/Sakit Wali Kelas (F5.7). Saat ditolak (alpha), baris yang sudah hadir tidak ditimpa.
+func (r *StudentAttendanceRepository) UpsertStudentAttendanceFromLeave(rec *models.StudentAttendance) error {
+	return r.db.Exec(`
+		INSERT INTO student_attendances (schedule_id, student_id, status, source, created_by, updated_by, note, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (schedule_id, student_id)
+		DO UPDATE SET
+			status = EXCLUDED.status,
+			source = EXCLUDED.source,
+			updated_by = EXCLUDED.updated_by,
+			note = EXCLUDED.note,
+			updated_at = EXCLUDED.updated_at
+		WHERE EXCLUDED.status IN ('izin', 'sakit') OR student_attendances.status <> 'hadir'
+	`, rec.ScheduleID, rec.StudentID, rec.Status, rec.Source, rec.CreatedBy, rec.UpdatedBy, rec.Note, rec.UpdatedAt).Error
 }
 
 // UpdateAttendance memperbarui status/note absensi siswa dengan optimistic locking pada updated_at (F5.3).
@@ -214,10 +230,10 @@ func (r *StudentAttendanceRepository) applyAttendanceFilters(db *gorm.DB, params
 	}
 
 	if !params.DateFrom.IsZero() {
-		query = query.Where("schedules.schedule_date >= ?", params.DateFrom.Format("2006-01-02"))
+		query = query.Where("schedules.date >= ?", params.DateFrom.Format("2006-01-02"))
 	}
 	if !params.DateTo.IsZero() {
-		query = query.Where("schedules.schedule_date <= ?", params.DateTo.Format("2006-01-02"))
+		query = query.Where("schedules.date <= ?", params.DateTo.Format("2006-01-02"))
 	}
 	if params.RestrictToStudent != nil {
 		query = query.Where("student_attendances.student_id = ?", *params.RestrictToStudent)
@@ -308,7 +324,7 @@ func (r *StudentAttendanceRepository) ListAttendances(params StudentAttendanceLi
 	var items []models.StudentAttendance
 	offset := (params.Page - 1) * params.Limit
 	err := r.applyAttendanceFilters(r.baseAttendanceQuery().Select("student_attendances.*"), params).
-		Order("schedules.schedule_date DESC, schedules.start_time ASC, student_attendances.id DESC").
+		Order("schedules.date DESC, schedules.start_time ASC, student_attendances.id DESC").
 		Offset(offset).
 		Limit(params.Limit).
 		Find(&items).Error
@@ -323,7 +339,7 @@ func (r *StudentAttendanceRepository) ListAttendances(params StudentAttendanceLi
 func (r *StudentAttendanceRepository) ListAllAttendancesForExport(params StudentAttendanceListParams) ([]models.StudentAttendance, error) {
 	var items []models.StudentAttendance
 	err := r.applyAttendanceFilters(r.baseAttendanceQuery().Select("student_attendances.*"), params).
-		Order("schedules.schedule_date ASC, schedules.start_time ASC, student_attendances.student_id ASC").
+		Order("schedules.date ASC, schedules.start_time ASC, student_attendances.student_id ASC").
 		Find(&items).Error
 	if err != nil {
 		return nil, err
@@ -405,7 +421,7 @@ func (r *StudentAttendanceRepository) RecapByStudents(params StudentAttendanceLi
 
 	q := baseStudentQuery.
 		Select(selectSQL, dateFromStr, dateToStr).
-		Joins(`LEFT JOIN schedules sch ON sch.class_id = students.class_id AND sch.schedule_date >= ?::date AND sch.schedule_date <= ?::date`, dateFromStr, dateToStr).
+		Joins(`LEFT JOIN schedules sch ON sch.class_id = students.class_id AND sch.date >= ?::date AND sch.date <= ?::date`, dateFromStr, dateToStr).
 		Joins(`LEFT JOIN student_attendances sa ON sa.schedule_id = sch.id AND sa.student_id = students.id`).
 		Group("students.id, students.user_id, users.name, students.nisn, classes.id, classes.name, classes.academic_year_id").
 		Order("classes.name ASC, users.name ASC, students.id ASC")
@@ -492,6 +508,26 @@ func (r *StudentAttendanceRepository) ExistsLeaveRequestForStudentDate(studentID
 	return count > 0, nil
 }
 
+// FindActiveLeaveRequestForStudentDate mengambil pengajuan berstatus draft atau
+// disetujui pada tanggal tersebut (pengajuan ditolak tetap tersimpan sebagai riwayat).
+func (r *StudentAttendanceRepository) FindActiveLeaveRequestForStudentDate(studentID int64, date time.Time) (*models.LeaveRequest, error) {
+	var rec models.LeaveRequest
+	err := r.baseLeaveRequestQuery().
+		Where("student_id = ? AND date = ?::date AND status IN ?",
+			studentID, date.Format("2006-01-02"),
+			[]string{models.LeaveRequestStatusDraft, models.LeaveRequestStatusDisetujui},
+		).
+		Order("id DESC").
+		First(&rec).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
 // CreateLeaveRequest menyimpan pengajuan izin/sakit baru (status = draft).
 func (r *StudentAttendanceRepository) CreateLeaveRequest(rec *models.LeaveRequest) error {
 	return r.db.Create(rec).Error
@@ -512,7 +548,7 @@ func (r *StudentAttendanceRepository) UpdateLeaveRequestStatus(id int64, status 
 func (r *StudentAttendanceRepository) FindLessonSchedulesByClassAndDate(classID int64, date time.Time) ([]models.Schedule, error) {
 	var items []models.Schedule
 	err := r.db.
-		Where("class_id = ? AND schedule_date = ?::date AND schedule_type = ?",
+		Where("class_id = ? AND date = ?::date AND type = ?",
 			classID, date.Format("2006-01-02"), models.ScheduleTypeLesson).
 		Order("start_time ASC, id ASC").
 		Find(&items).Error
@@ -609,11 +645,14 @@ func (r *StudentAttendanceRepository) ListPermissionLetters(params PermissionLet
 		if params.DenyAll {
 			return query.Where("1 = 0")
 		}
+		if !params.LetterDate.IsZero() {
+			query = query.Where("permission_letters.letter_date = ?::date", params.LetterDate.Format("2006-01-02"))
+		}
 		if !params.DateFrom.IsZero() {
-			query = query.Where("permission_letters.created_at >= ?", params.DateFrom)
+			query = query.Where("permission_letters.letter_date >= ?::date", params.DateFrom.Format("2006-01-02"))
 		}
 		if !params.DateTo.IsZero() {
-			query = query.Where("permission_letters.created_at < ?", params.DateTo.AddDate(0, 0, 1))
+			query = query.Where("permission_letters.letter_date <= ?::date", params.DateTo.Format("2006-01-02"))
 		}
 		if params.RestrictToStudent != nil {
 			query = query.Where("permission_letters.student_id = ?", *params.RestrictToStudent)
@@ -658,7 +697,7 @@ func (r *StudentAttendanceRepository) ListPermissionLetters(params PermissionLet
 func (r *StudentAttendanceRepository) CountClassLessonSchedulesOnDate(classID int64, date time.Time) (int16, error) {
 	var count int64
 	err := r.db.Model(&models.Schedule{}).
-		Where("class_id = ? AND schedule_date = ?::date AND schedule_type = ?",
+		Where("class_id = ? AND date = ?::date AND type = ?",
 			classID, date.Format("2006-01-02"), models.ScheduleTypeLesson).
 		Count(&count).Error
 	if err != nil {
@@ -672,7 +711,7 @@ func (r *StudentAttendanceRepository) CountStudentAlphaLessonsOnDate(studentID, 
 	var count int64
 	err := r.db.Model(&models.StudentAttendance{}).
 		Joins("JOIN schedules ON schedules.id = student_attendances.schedule_id").
-		Where("student_attendances.student_id = ? AND schedules.class_id = ? AND schedules.schedule_date = ?::date AND schedules.schedule_type = ? AND student_attendances.status = ?",
+		Where("student_attendances.student_id = ? AND schedules.class_id = ? AND schedules.date = ?::date AND schedules.type = ? AND student_attendances.status = ?",
 			studentID, classID, date.Format("2006-01-02"), models.ScheduleTypeLesson, models.StudentAttendanceStatusAlpha).
 		Count(&count).Error
 	if err != nil {
@@ -710,9 +749,45 @@ func (r *StudentAttendanceRepository) UpsertAlphaDailySummary(summary *models.Al
 		summary.LessonTotal, summary.LessonAlpha, summary.IsAlpha, summary.UpdatedAt).Error
 }
 
-// CreateAlphaWarningLog mencatat log peringatan dini ketika hari Alpha melewati ambang 3, 5, atau 9 hari (F5.10).
-func (r *StudentAttendanceRepository) CreateAlphaWarningLog(logRec *models.AlphaWarningLog) error {
-	return r.db.Create(logRec).Error
+// IsSchoolHoliday memeriksa apakah tanggal tersebut terdaftar sebagai hari libur aktif (F5.6).
+func (r *StudentAttendanceRepository) IsSchoolHoliday(date time.Time) (bool, error) {
+	var exists bool
+	err := r.db.Raw(`
+		SELECT EXISTS (
+			SELECT 1 FROM school_holidays
+			WHERE date = ?::date AND is_active = true
+		)
+	`, date.Format("2006-01-02")).Scan(&exists).Error
+	return exists, err
+}
+
+// HasMandatorySchoolActivityOnDate memeriksa apakah ada kegiatan sekolah wajib
+// untuk kelas tersebut pada tanggal tertentu (F5.6).
+func (r *StudentAttendanceRepository) HasMandatorySchoolActivityOnDate(classID int64, date time.Time) (bool, error) {
+	var exists bool
+	err := r.db.Raw(`
+		SELECT EXISTS (
+			SELECT 1 FROM school_activities sa
+			WHERE sa.date = ?::date
+			  AND (
+				NOT EXISTS (SELECT 1 FROM school_activity_classes sac WHERE sac.school_activity_id = sa.id)
+				OR EXISTS (SELECT 1 FROM school_activity_classes sac WHERE sac.school_activity_id = sa.id AND sac.class_id = ?)
+			  )
+		)
+	`, date.Format("2006-01-02"), classID).Scan(&exists).Error
+	return exists, err
+}
+
+// CreateAlphaWarningLogIfAbsent mencatat log peringatan dini secara idempoten (1x per ambang per tahun ajaran).
+func (r *StudentAttendanceRepository) CreateAlphaWarningLogIfAbsent(studentID, academicYearID int64, threshold int16, triggeredAt time.Time) (int64, error) {
+	var insertedID int64
+	err := r.db.Raw(`
+		INSERT INTO alpha_warning_logs (student_id, academic_year_id, threshold, triggered_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT (student_id, academic_year_id, threshold) DO NOTHING
+		RETURNING id
+	`, studentID, academicYearID, threshold, triggeredAt).Scan(&insertedID).Error
+	return insertedID, err
 }
 
 // ListAlphaWarnings mengambil daftar log peringatan dini Alpha berhalaman (F5.10).

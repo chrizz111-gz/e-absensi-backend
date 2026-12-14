@@ -90,6 +90,14 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 	studentAttendanceService.RegisterLeaveReviewListener(activityAttendanceService)
 	activityAttendanceController := controllers.NewActivityAttendanceController(activityAttendanceService)
 
+	// Epic 9 (Homeroom Management), Epic 10 (Academic Year Migration), & Epic 13 (Activity Log)
+	homeroomService := services.NewHomeroomService(db, auditLogger)
+	homeroomController := controllers.NewHomeroomController(homeroomService)
+	academicYearMigrationService := services.NewAcademicYearMigrationService(db, auditLogger)
+	academicYearMigrationService.StartLifecycleWorker(context.Background(), time.Hour)
+	academicYearMigrationController := controllers.NewAcademicYearMigrationController(academicYearMigrationService)
+	activityLogController := controllers.NewActivityLogController(db)
+
 	// Static file serving untuk bukti foto/PDF izin, sakit, & surat tatib/dispensasi
 	r.Static("/uploads", "./uploads")
 
@@ -98,14 +106,10 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 	apiV1 := r.Group("/api/v1")
 	apiV1.Use(middlewares.AuthRequired(db))
 	{
-		// Epic 2: endpoint read-only RBAC.
+		// Epic 2: endpoint read-only RBAC (F2.7 melarang endpoint matriks permission).
 		apiV1.GET("/roles",
 			middlewares.RequirePermission(db, models.PermissionRoleAssign),
 			rbacController.ListRoles,
-		)
-		apiV1.GET("/permissions/matrix",
-			middlewares.RequirePermission(db, models.PermissionPermissionView),
-			rbacController.PermissionMatrix,
 		)
 
 		// Epic 2: CRUD user (khusus Admin + permission granular).
@@ -192,24 +196,73 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 			)
 		}
 
-		// Epic 3 F3.3: Kelas (CRUD Admin & Waka Kurikulum; GET seluruh role).
+		// Epic 3 F3.3 & Epic 9: Kelas & Homeroom Management.
 		classes := apiV1.Group("/classes")
 		{
 			classes.GET("",
 				middlewares.RequirePermission(db, models.PermissionClassView),
 				classController.List,
 			)
+			classes.GET("/wali-kelas",
+				middlewares.RequirePermission(db, models.PermissionHomeroomView),
+				homeroomController.ListWaliKelas,
+			)
+			// Epic 8 F8.1: Daftar kegiatan sekolah milik kelas Wali Kelas.
+			classes.GET("/my/school-activities",
+				middlewares.RequirePermission(db, models.PermissionActivityAttendanceViewClass),
+				activityAttendanceController.ListMySchoolActivities,
+			)
+			// Epic 5 F5.9: Ringkasan izin/sakit kelas hari ini untuk Wali Kelas.
+			classes.GET("/my/leave-summary",
+				middlewares.RequirePermission(db, models.PermissionLeaveRequestViewClassSummary),
+				studentAttendanceController.GetClassTodayLeaveSummary,
+			)
 			classes.GET("/:id",
 				middlewares.RequirePermission(db, models.PermissionClassView),
 				classController.Get,
+			)
+			classes.GET("/:id/eligible-students",
+				middlewares.RequirePermission(db, models.PermissionClassMemberInvite),
+				homeroomController.EligibleStudents,
+			)
+			classes.GET("/:id/members",
+				middlewares.RequireAnyPermission(db,
+					models.PermissionClassMemberView,
+					models.PermissionHomeroomView,
+				),
+				homeroomController.GetMembers,
 			)
 			classes.POST("",
 				middlewares.RequirePermission(db, models.PermissionClassCreate),
 				classController.Create,
 			)
+			classes.POST("/:id/members",
+				middlewares.RequirePermission(db, models.PermissionClassMemberInvite),
+				homeroomController.InviteStudent,
+			)
+			classes.POST("/:id/invite-student",
+				middlewares.RequirePermission(db, models.PermissionClassMemberInvite),
+				homeroomController.InviteStudent,
+			)
 			classes.PATCH("/:id",
 				middlewares.RequirePermission(db, models.PermissionClassUpdate),
 				classController.Update,
+			)
+			classes.PATCH("/:id/wali-kelas",
+				middlewares.RequirePermission(db, models.PermissionHomeroomAssign),
+				homeroomController.AssignWaliKelas,
+			)
+			classes.PUT("/:id/siswa-inti/:position",
+				middlewares.RequirePermission(db, models.PermissionSiswaIntiAssign),
+				homeroomController.AssignSiswaInti,
+			)
+			classes.PATCH("/:id/siswa-inti/:position",
+				middlewares.RequirePermission(db, models.PermissionSiswaIntiAssign),
+				homeroomController.AssignSiswaInti,
+			)
+			classes.DELETE("/:id/siswa-inti/:position",
+				middlewares.RequirePermission(db, models.PermissionSiswaIntiAssign),
+				homeroomController.RevokeSiswaInti,
 			)
 			classes.DELETE("/:id",
 				middlewares.RequirePermission(db, models.PermissionClassDelete),
@@ -263,24 +316,20 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 			)
 		}
 
-		// Epic 4 F4.1-F4.6: Manajemen Jadwal (TANPA POST tambah manual).
+		// Epic 4: pola jadwal mingguan, jadwal harian, hari libur, kegiatan.
 		schedules := apiV1.Group("/schedules")
 		{
-			schedules.GET("/template",
-				middlewares.RequirePermission(db, models.PermissionScheduleDownloadTemplate),
-				scheduleController.DownloadTemplate,
-			)
-			schedules.POST("/import/preview",
-				middlewares.RequirePermission(db, models.PermissionScheduleImport),
-				scheduleController.PreviewImport,
-			)
-			schedules.POST("/import/confirm",
-				middlewares.RequirePermission(db, models.PermissionScheduleImport),
-				scheduleController.ConfirmImport,
-			)
 			schedules.GET("",
 				middlewares.RequirePermission(db, models.PermissionScheduleView),
 				scheduleController.List,
+			)
+			schedules.DELETE("/bulk-by-date",
+				middlewares.RequirePermission(db, models.PermissionScheduleDelete),
+				scheduleController.BulkDeleteByDate,
+			)
+			schedules.DELETE("/by-date",
+				middlewares.RequirePermission(db, models.PermissionScheduleDelete),
+				scheduleController.BulkDeleteByDate,
 			)
 			schedules.GET("/:id",
 				middlewares.RequirePermission(db, models.PermissionScheduleView),
@@ -289,14 +338,6 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 			schedules.PATCH("/:id",
 				middlewares.RequirePermission(db, models.PermissionScheduleUpdate),
 				scheduleController.Update,
-			)
-			schedules.PATCH("/:id/convert-to-activity",
-				middlewares.RequirePermission(db, models.PermissionScheduleConvertActivity),
-				scheduleController.ConvertToActivity,
-			)
-			schedules.PATCH("/:id/revert-to-lesson",
-				middlewares.RequirePermission(db, models.PermissionScheduleConvertActivity),
-				scheduleController.RevertToLesson,
 			)
 			schedules.DELETE("/:id",
 				middlewares.RequirePermission(db, models.PermissionScheduleDelete),
@@ -313,11 +354,12 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				studentAttendanceController.GetAttendanceForm,
 			)
 			schedules.POST("/:id/attendances",
-				middlewares.RequireAnyPermission(db,
-					models.PermissionAttendanceInput,
-					models.PermissionAttendanceInputFallback,
-				),
+				middlewares.RequirePermission(db, models.PermissionAttendanceInput),
 				studentAttendanceController.SubmitScheduleAttendances,
+			)
+			schedules.POST("/:id/attendances/fallback",
+				middlewares.RequirePermission(db, models.PermissionAttendanceInputFallback),
+				studentAttendanceController.SubmitScheduleAttendancesFallback,
 			)
 
 			// Epic 7 F7.1: Isi Jurnal Mengajar per Jadwal
@@ -325,16 +367,105 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				middlewares.RequirePermission(db, models.PermissionJournalFill),
 				teachingJournalController.FillJournal,
 			)
+			// Epic 7 F7.4: Isi Manual Jurnal oleh Admin
+			schedules.POST("/:id/journal/admin-fill",
+				middlewares.RequirePermission(db, models.PermissionJournalManage),
+				teachingJournalController.AdminFillJournal,
+			)
 
-			// Epic 8 F8.1 & F8.2: Peserta & Absensi Kegiatan Sekolah
-			schedules.GET("/:id/activity-participants",
-				middlewares.RequireAnyPermission(db,
-					models.PermissionActivityAttendanceViewParticipants,
-					models.PermissionActivityAttendanceViewAll,
-				),
+		}
+
+		// Epic 4: Pola jadwal mingguan (schedule_templates).
+		scheduleTemplates := apiV1.Group("/schedule-templates")
+		{
+			scheduleTemplates.GET("/template",
+				middlewares.RequirePermission(db, models.PermissionScheduleTemplateImport),
+				scheduleController.DownloadTemplate,
+			)
+			scheduleTemplates.POST("/import/preview",
+				middlewares.RequirePermission(db, models.PermissionScheduleTemplateImport),
+				scheduleController.PreviewTemplateImport,
+			)
+			scheduleTemplates.POST("/import/confirm",
+				middlewares.RequirePermission(db, models.PermissionScheduleTemplateImport),
+				scheduleController.ConfirmTemplateImport,
+			)
+			scheduleTemplates.GET("",
+				middlewares.RequirePermission(db, models.PermissionScheduleTemplateView),
+				scheduleController.ListTemplates,
+			)
+			scheduleTemplates.GET("/:id",
+				middlewares.RequirePermission(db, models.PermissionScheduleTemplateView),
+				scheduleController.GetTemplate,
+			)
+			scheduleTemplates.POST("",
+				middlewares.RequirePermission(db, models.PermissionScheduleTemplateManage),
+				scheduleController.CreateTemplate,
+			)
+			scheduleTemplates.PATCH("/:id",
+				middlewares.RequirePermission(db, models.PermissionScheduleTemplateManage),
+				scheduleController.UpdateTemplate,
+			)
+			scheduleTemplates.DELETE("/:id",
+				middlewares.RequirePermission(db, models.PermissionScheduleTemplateManage),
+				scheduleController.DeleteTemplate,
+			)
+		}
+
+		// Epic 4: Hari libur nasional/sekolah.
+		schoolHolidays := apiV1.Group("/school-holidays")
+		{
+			schoolHolidays.GET("",
+				middlewares.RequirePermission(db, models.PermissionSchoolHolidayView),
+				scheduleController.ListHolidays,
+			)
+			schoolHolidays.POST("/sync-national",
+				middlewares.RequirePermission(db, models.PermissionSchoolHolidayManage),
+				scheduleController.SyncNationalHolidays,
+			)
+			schoolHolidays.POST("/sync",
+				middlewares.RequirePermission(db, models.PermissionSchoolHolidayManage),
+				scheduleController.SyncNationalHolidays,
+			)
+			schoolHolidays.POST("",
+				middlewares.RequirePermission(db, models.PermissionSchoolHolidayManage),
+				scheduleController.CreateHoliday,
+			)
+			schoolHolidays.PATCH("/:id",
+				middlewares.RequirePermission(db, models.PermissionSchoolHolidayManage),
+				scheduleController.UpdateHoliday,
+			)
+			schoolHolidays.DELETE("/:id",
+				middlewares.RequirePermission(db, models.PermissionSchoolHolidayManage),
+				scheduleController.DeleteHoliday,
+			)
+		}
+
+		// Epic 4: Kegiatan sekolah terpusat.
+		schoolActivities := apiV1.Group("/school-activities")
+		{
+			schoolActivities.GET("",
+				middlewares.RequirePermission(db, models.PermissionSchoolActivityView),
+				scheduleController.ListSchoolActivities,
+			)
+			schoolActivities.GET("/:id",
+				middlewares.RequirePermission(db, models.PermissionSchoolActivityView),
+				scheduleController.GetSchoolActivity,
+			)
+			schoolActivities.POST("",
+				middlewares.RequirePermission(db, models.PermissionSchoolActivityManage),
+				scheduleController.CreateSchoolActivity,
+			)
+			schoolActivities.DELETE("/:id",
+				middlewares.RequirePermission(db, models.PermissionSchoolActivityManage),
+				scheduleController.DeleteSchoolActivity,
+			)
+			// Epic 8 F8.1 & F8.2: Peserta & Absensi Kegiatan Sekolah.
+			schoolActivities.GET("/:id/classes/:class_id/participants",
+				middlewares.RequirePermission(db, models.PermissionActivityAttendanceViewParticipants),
 				activityAttendanceController.GetParticipants,
 			)
-			schedules.POST("/:id/activity-attendance",
+			schoolActivities.POST("/:id/classes/:class_id/attendances",
 				middlewares.RequirePermission(db, models.PermissionActivityAttendanceFill),
 				activityAttendanceController.SubmitActivityAttendance,
 			)
@@ -349,8 +480,17 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				teacherAttendanceController.GenerateQR,
 			)
 			teacherAttendance.POST("/confirm",
+				middlewares.RateLimit(config.RateLimitRPS, config.RateLimitBurst),
 				middlewares.RequirePermission(db, models.PermissionTeacherAttendanceConfirm),
 				teacherAttendanceController.Confirm,
+			)
+			teacherAttendance.GET("/qr/active-schedule",
+				middlewares.RequirePermission(db, models.PermissionTeacherAttendanceGenerateQR),
+				teacherAttendanceController.GetActiveScheduleForQR,
+			)
+			teacherAttendance.POST("/manual",
+				middlewares.RequirePermission(db, models.PermissionTeacherAttendanceCorrect),
+				teacherAttendanceController.CreateManual,
 			)
 			teacherAttendance.GET("/export",
 				middlewares.RequirePermission(db, models.PermissionTeacherAttendanceExport),
@@ -369,11 +509,11 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				teacherAttendanceController.Annotate,
 			)
 			teacherAttendance.PATCH("/:id/correct",
-				middlewares.RequirePermission(db, models.PermissionTeacherAttendanceAnnotate),
+				middlewares.RequirePermission(db, models.PermissionTeacherAttendanceCorrect),
 				teacherAttendanceController.CorrectStatus,
 			)
 			teacherAttendance.PATCH("/:id/status",
-				middlewares.RequirePermission(db, models.PermissionTeacherAttendanceAnnotate),
+				middlewares.RequirePermission(db, models.PermissionTeacherAttendanceCorrect),
 				teacherAttendanceController.CorrectStatus,
 			)
 		}
@@ -415,7 +555,7 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				studentAttendanceController.ListLeaveRequests,
 			)
 			leaveRequests.GET("/class-today",
-				middlewares.RequirePermission(db, models.PermissionAttendanceView),
+				middlewares.RequirePermission(db, models.PermissionLeaveRequestViewClassSummary),
 				studentAttendanceController.GetClassTodayLeaveSummary,
 			)
 			leaveRequests.PATCH("/:id/approve",
@@ -436,7 +576,11 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				studentAttendanceController.UploadPermissionLetter,
 			)
 			permissionLetters.GET("",
-				middlewares.RequirePermission(db, models.PermissionAttendanceView),
+				middlewares.RequireAnyPermission(db,
+					models.PermissionPermissionLetterView,
+					models.PermissionPermissionLetterViewAll,
+					models.PermissionAttendanceView,
+				),
 				studentAttendanceController.ListPermissionLetters,
 			)
 		}
@@ -449,8 +593,12 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				teachingJournalController.List,
 			)
 			journals.GET("/export",
-				middlewares.RequirePermission(db, models.PermissionJournalViewAll),
+				middlewares.RequireAnyPermission(db, models.PermissionJournalView, models.PermissionJournalViewAll),
 				teachingJournalController.ExportExcel,
+			)
+			journals.GET("/:id/pdf",
+				middlewares.RequireAnyPermission(db, models.PermissionJournalView, models.PermissionJournalViewAll),
+				teachingJournalController.DownloadPDF,
 			)
 			journals.GET("/:id/download",
 				middlewares.RequireAnyPermission(db, models.PermissionJournalView, models.PermissionJournalViewAll),
@@ -466,26 +614,64 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 			)
 		}
 
-		// Epic 8 F8.4 & F8.5: Rekap, Koreksi, & Export Absensi Kegiatan Sekolah
-		activityAttendance := apiV1.Group("/activity-attendance")
+		// Epic 8 F8.4 & F8.5: Rekap, Koreksi, & Export Absensi Kegiatan Sekolah.
+		activityAttendances := apiV1.Group("/activity-attendances")
 		{
-			activityAttendance.GET("",
+			activityAttendances.GET("",
 				middlewares.RequireAnyPermission(db,
-					models.PermissionActivityAttendanceViewParticipants,
+					models.PermissionActivityAttendanceViewClass,
 					models.PermissionActivityAttendanceViewAll,
 				),
 				activityAttendanceController.List,
 			)
-			activityAttendance.GET("/export",
+			activityAttendances.GET("/export",
 				middlewares.RequireAnyPermission(db,
-					models.PermissionActivityAttendanceViewParticipants,
 					models.PermissionActivityAttendanceViewAll,
+					models.PermissionActivityAttendanceExportClass,
 				),
 				activityAttendanceController.ExportExcel,
 			)
-			activityAttendance.PATCH("/:id/correct",
+			activityAttendances.POST("/correct",
+				middlewares.RequirePermission(db, models.PermissionActivityAttendanceManage),
+				activityAttendanceController.CorrectCreate,
+			)
+			activityAttendances.PATCH("/:id/correct",
 				middlewares.RequirePermission(db, models.PermissionActivityAttendanceManage),
 				activityAttendanceController.Correct,
+			)
+		}
+
+		// Epic 10: Academic Year Migration (F10.1 & F10.4)
+		migrationGroup := apiV1.Group("/academic-year-migration")
+		{
+			migrationGroup.GET("/preview",
+				middlewares.RequirePermission(db, models.PermissionAcademicYearMigrate),
+				academicYearMigrationController.Preview,
+			)
+			migrationGroup.POST("/run",
+				middlewares.RequirePermission(db, models.PermissionAcademicYearMigrate),
+				academicYearMigrationController.Run,
+			)
+			migrationGroup.GET("/history",
+				middlewares.RequirePermission(db, models.PermissionAcademicYearViewMigrationHistory),
+				academicYearMigrationController.ListHistory,
+			)
+			migrationGroup.GET("/history/:id",
+				middlewares.RequirePermission(db, models.PermissionAcademicYearViewMigrationHistory),
+				academicYearMigrationController.GetHistory,
+			)
+		}
+
+		// Epic 13: Audit / Activity Logs
+		activityLogs := apiV1.Group("/activity-logs")
+		{
+			activityLogs.GET("",
+				middlewares.RequirePermission(db, models.PermissionActivityLogView),
+				activityLogController.List,
+			)
+			activityLogs.GET("/:id",
+				middlewares.RequirePermission(db, models.PermissionActivityLogView),
+				activityLogController.Get,
 			)
 		}
 	}
@@ -496,10 +682,14 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 		v1.POST("/register", authController.Register)
 		v1.POST("/login", authController.Login)
 		v1.POST("/google", authController.GoogleLogin)
+		v1.POST("/login/google", authController.GoogleLogin)
+		v1.POST("/register/google", authController.GoogleLogin)
 		v1.POST("/refresh", authController.Refresh)
+		v1.POST("/refresh-token", authController.Refresh)
 
 		// Reset password (publik) - F1.5 & F1.6.
 		v1.POST("/forgot-password", otpController.RequestResetPasswordOTP)
+		v1.POST("/forgot-password/request-otp", otpController.RequestResetPasswordOTP)
 		v1.POST("/forgot-password/resend", otpController.RequestResetPasswordOTP)
 		v1.POST("/forgot-password/verify-otp", otpController.VerifyResetPasswordOTP)
 		v1.POST("/forgot-password/reset", otpController.ResetPassword)
@@ -507,14 +697,17 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 		authed := v1.Group("")
 		authed.Use(middlewares.AuthRequired(db))
 		{
+			authed.GET("/me", authController.Me)
 			authed.POST("/logout", authController.Logout)
 			authed.POST("/logout-all", authController.LogoutAll)
 
 			// Ganti password (butuh login) - F1.4 & F1.6.
 			authed.POST("/change-password/request", otpController.RequestChangePasswordOTP)
+			authed.POST("/change-password/request-otp", otpController.RequestChangePasswordOTP)
 			authed.POST("/change-password/resend", otpController.RequestChangePasswordOTP)
 			authed.POST("/change-password/verify-otp", otpController.VerifyChangePasswordOTP)
 			authed.POST("/change-password/confirm", otpController.ConfirmChangePassword)
+			authed.POST("/change-password", otpController.ConfirmChangePassword)
 		}
 	}
 }

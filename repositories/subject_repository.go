@@ -13,10 +13,11 @@ import (
 
 // SubjectListParams adalah parameter query daftar mata pelajaran.
 type SubjectListParams struct {
-	Page     int
-	Limit    int
-	Q        string
-	IsActive *bool
+	Page        int
+	Limit       int
+	Q           string
+	IsActive    *bool
+	RestrictIDs *[]int64
 }
 
 // SubjectRepository menangani query tabel subjects (Epic 3 F3.4).
@@ -98,6 +99,13 @@ func (r *SubjectRepository) List(params SubjectListParams) ([]models.Subject, in
 		}
 		if params.IsActive != nil {
 			query = query.Where("is_active = ?", *params.IsActive)
+		}
+		if params.RestrictIDs != nil {
+			if len(*params.RestrictIDs) == 0 {
+				query = query.Where("1 = 0")
+			} else {
+				query = query.Where("id IN ?", *params.RestrictIDs)
+			}
 		}
 		return query
 	}

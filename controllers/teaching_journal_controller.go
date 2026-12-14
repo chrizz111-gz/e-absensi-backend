@@ -97,6 +97,31 @@ func (ctrl *TeachingJournalController) CorrectJournal(c *gin.Context) {
 	utils.SuccessResponse(c, http.StatusOK, utils.CodeSuccess, "Jurnal mengajar berhasil dikoreksi oleh Admin", resp)
 }
 
+// AdminFillJournal menangani POST /api/v1/schedules/:id/journal/admin-fill (F7.4).
+func (ctrl *TeachingJournalController) AdminFillJournal(c *gin.Context) {
+	actorID, ok := currentActorID(c)
+	if !ok {
+		return
+	}
+	scheduleID, ok := parseUserID(c)
+	if !ok {
+		return
+	}
+
+	var req dto.AdminFillJournalRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(utils.NewValidationError(utils.FormatValidationErrors(err)))
+		return
+	}
+
+	resp, err := ctrl.service.AdminFillJournal(c.Request.Context(), actorID, scheduleID, req)
+	if err != nil {
+		c.Error(err)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusCreated, utils.CodeCreated, "Jurnal mengajar berhasil diisi manual oleh Admin", resp)
+}
+
 // List menangani GET /api/v1/journals (F7.2 & F7.3).
 func (ctrl *TeachingJournalController) List(c *gin.Context) {
 	actorID, ok := currentActorID(c)

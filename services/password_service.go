@@ -60,6 +60,10 @@ func (s *PasswordService) VerifyResetPasswordOTP(ctx context.Context, email, cod
 		return nil, utils.ErrInternal
 	}
 
+	if !user.IsActive || user.Archived || user.ArchivedAt != nil {
+		return nil, utils.ErrAccountInactive.WithMessage("Akun tidak aktif atau sudah diarsipkan, tidak dapat mereset password")
+	}
+
 	otp, err := s.otp.Check(user.ID, models.PurposeResetPassword, code)
 	if err != nil {
 		return nil, err
@@ -68,15 +72,16 @@ func (s *PasswordService) VerifyResetPasswordOTP(ctx context.Context, email, cod
 }
 
 // ConfirmChangePassword menyimpan password baru untuk alur ganti password
-// (butuh login). Token wajib milik user yang sedang login.
-func (s *PasswordService) ConfirmChangePassword(ctx context.Context, userID int64, resetToken, newPassword string) error {
-	return s.setPasswordWithToken(ctx, resetToken, newPassword, models.PurposeChangePassword, &userID)
+// (butuh login). Token wajib milik user yang sedang login. Sesi perangkat
+// lain dicabut, sementara sesi perangkat saat ini tetap login (F1.4).
+func (s *PasswordService) ConfirmChangePassword(ctx context.Context, userID, currentSessionID int64, resetToken, newPassword string) error {
+	return s.setPasswordWithToken(ctx, resetToken, newPassword, models.PurposeChangePassword, &userID, currentSessionID)
 }
 
 // ResetPasswordWithToken menyimpan password baru untuk alur lupa password
 // (publik). Token wajib bertipe reset_password.
 func (s *PasswordService) ResetPasswordWithToken(ctx context.Context, resetToken, newPassword string) error {
-	return s.setPasswordWithToken(ctx, resetToken, newPassword, models.PurposeResetPassword, nil)
+	return s.setPasswordWithToken(ctx, resetToken, newPassword, models.PurposeResetPassword, nil, 0)
 }
 
 // issueResetToken membuat token berumur pendek yang terikat pada OTP. Umur
@@ -110,7 +115,7 @@ func (s *PasswordService) issueResetToken(otp *models.OTPCode) (*dto.OTPVerified
 // setPasswordWithToken memvalidasi token, mengonsumsi OTP secara atomik,
 // menyimpan hash password baru, lalu mencabut seluruh sesi. Semua langkah
 // berjalan dalam satu transaksi agar OTP tidak hangus bila penyimpanan gagal.
-func (s *PasswordService) setPasswordWithToken(ctx context.Context, resetToken, newPassword, expectedPurpose string, expectedUserID *int64) error {
+func (s *PasswordService) setPasswordWithToken(ctx context.Context, resetToken, newPassword, expectedPurpose string, expectedUserID *int64, currentSessionID int64) error {
 	// Defense in depth: controller sudah memvalidasi lewat binding, tetapi
 	// service tetap menolak password lemah bila dipanggil dari jalur lain.
 	if code := utils.PasswordPolicyViolation(newPassword); code != utils.PasswordPolicyOK {
@@ -144,6 +149,9 @@ func (s *PasswordService) setPasswordWithToken(ctx context.Context, resetToken, 
 		if err != nil {
 			return utils.ErrResetTokenInvalid
 		}
+		if expectedPurpose == models.PurposeResetPassword && (!user.IsActive || user.Archived || user.ArchivedAt != nil) {
+			return utils.ErrAccountInactive.WithMessage("Akun tidak aktif atau sudah diarsipkan, tidak dapat mereset password")
+		}
 
 		// Password baru tidak boleh sama dengan password lama.
 		if user.PasswordHash != nil && utils.CheckPasswordHash(newPassword, *user.PasswordHash) {
@@ -166,8 +174,14 @@ func (s *PasswordService) setPasswordWithToken(ctx context.Context, resetToken, 
 			return utils.ErrInternal
 		}
 
-		if _, err := s.sessions.WithTx(tx).RevokeAllForUser(user.ID, now); err != nil {
-			return utils.ErrInternal
+		if expectedPurpose == models.PurposeChangePassword && currentSessionID > 0 {
+			if _, err := s.sessions.WithTx(tx).RevokeOtherSessionsForUser(user.ID, currentSessionID, now); err != nil {
+				return utils.ErrInternal
+			}
+		} else {
+			if _, err := s.sessions.WithTx(tx).RevokeAllForUser(user.ID, now); err != nil {
+				return utils.ErrInternal
+			}
 		}
 		return nil
 	})

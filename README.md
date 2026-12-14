@@ -2,7 +2,7 @@
 
 Backend REST API untuk sistem **E-Absensi** sekolah. Dibangun dengan **Go + Gin + GORM + PostgreSQL**.
 
-**Epic 1 — Authentication & Account** tersedia (registrasi, login, sesi/JWT, OTP, ganti/reset password, Google Sign-In + registrasi siswa via Google, otorisasi role, rate limit). **Epic 2 — User & Role Management** selesai, meliputi fondasi RBAC (permission middleware, daftar role, matriks hak akses) dan CRUD user/role Fase 3. **Epic 3 — Master Data Management** selesai (Tahun Ajaran, Mata Pelajaran, Kelas, Data Guru, Data Siswa). **Epic 4 — Schedule Management** selesai (Download Template Excel, Preview & Confirm Import Jadwal, Lihat Jadwal dengan scoping per role, Ubah Jadwal, Konversi Kegiatan Sekolah, Hapus Jadwal). **Epic 5 — Student Attendance** selesai (Ceklis Absensi Guru, Fallback Wali Kelas, Edit Status Absensi, Lihat/Rekap/Export Excel, Pengajuan & Verifikasi Izin/Sakit, Upload Surat Pulang Tatib & Dispensasi, Widget Izin Kelas Hari Ini, serta Akumulasi Alpha & Peringatan Dini 3/5/9 Hari). **Epic 6 — Teacher Attendance & QR** selesai (Generate QR & Kode Cadangan 6 Karakter TTL 30 Detik, Konfirmasi Kehadiran & Deteksi Guru Pengganti, Background Auto-Absent, Rekap/Keterangan/Koreksi Status, dan Export Excel). **Epic 7 — Teaching Journal** selesai (Isi/Ubah Jurnal Mengajar, Lihat & Unduh PDF, Rekap/Export Excel, Koreksi Admin, serta Pengingat Jurnal Otomatis). **Epic 8 — School Activity Attendance** selesai (Peserta Kegiatan, Input/Ubah Absensi Kegiatan, Sinkronisasi Otomatis Izin/Sakit, Rekap/Koreksi, dan Export Excel).
+**Epic 1 — Authentication & Account** tersedia (registrasi, login, sesi/JWT, OTP 8 karakter, ganti/reset password, Google Sign-In + registrasi siswa via Google, otorisasi role, rate limit). **Epic 2 — User & Role Management** selesai, meliputi fondasi RBAC (permission middleware, daftar role) dan CRUD user/role. **Epic 3 — Master Data Management** selesai (Tahun Ajaran, Mata Pelajaran, Kelas, Data Guru, Data Siswa). **Epic 4 — Schedule Management** selesai (Pola Jadwal Mingguan, Eager Expansion, Hari Libur Nasional/Sekolah, Kegiatan Sekolah, Lihat Jadwal dengan scoping per role, Ubah & Hapus Jadwal). **Epic 5 — Student Attendance** selesai (Ceklis Absensi Guru, Fallback Wali Kelas, Edit Status Absensi, Lihat/Rekap/Export Excel, Pengajuan & Verifikasi Izin/Sakit, Upload Surat Pulang Tatib & Dispensasi, Widget Izin Kelas Hari Ini, serta Akumulasi Alpha & Peringatan Dini 3/5/9 Hari). **Epic 6 — Teacher Attendance & QR** selesai (Generate QR & Kode Cadangan 6 Karakter TTL 30 Detik, Konfirmasi Kehadiran, Self-Confirmation, Koreksi Manual, Background Auto-Absent, Rekap/Keterangan, dan Export Excel). **Epic 7 — Teaching Journal** selesai (Isi/Ubah Jurnal Mengajar, Lihat & Unduh PDF, Rekap/Export Excel, Koreksi Admin, serta Pengingat Jurnal Otomatis). **Epic 8 — School Activity Attendance** selesai (Peserta Kegiatan, Input/Ubah Absensi Kegiatan, Sinkronisasi Otomatis Izin/Sakit, Rekap/Koreksi, dan Export Excel). **Epic 9 — Homeroom Management** selesai (Penugasan Wali Kelas, Daftar Eligible & Undang Siswa ke Kelas, Penetapan/Pencabutan Siswa Inti, Anggota Kelas). **Epic 10 — Academic Year Migration** selesai (Preview & Eksekusi Kenaikan Kelas/Semester, Worker Auto-Deaktivasi Tanpa Kelas 30 Hari & Auto-Arsip Alumni 30 Hari, Riwayat Migrasi). **Epic 13 — Activity Log** selesai (`GET /activity-logs` & `GET /activity-logs/:id`).
 
 > Dokumen ini ditujukan terutama untuk **tim frontend (Mobile, Web, Desktop)**. Berisi cara menjalankan server, konfigurasi, skenario uji, dan catatan integrasi. Untuk **kontrak API lengkap** (endpoint, kode error, role), lihat **[ENDPOINTS.md](ENDPOINTS.md)**.
 
@@ -24,6 +24,9 @@ Backend REST API untuk sistem **E-Absensi** sekolah. Dibangun dengan **Go + Gin 
   - [Epic 6 — Teacher Attendance & QR](#epic-6--teacher-attendance--qr)
   - [Epic 7 — Teaching Journal](#epic-7--teaching-journal)
   - [Epic 8 — School Activity Attendance](#epic-8--school-activity-attendance)
+  - [Epic 9 — Homeroom Management](#epic-9--homeroom-management)
+  - [Epic 10 — Academic Year Migration](#epic-10--academic-year-migration)
+  - [Epic 13 — Activity Log](#epic-13--activity-log)
 - [Skenario Uji Manual](#skenario-uji-manual)
 - [Catatan untuk Tim Frontend](#catatan-untuk-tim-frontend)
 - [Konfigurasi CORS](#konfigurasi-cors)
@@ -53,13 +56,13 @@ Arsitektur: **Controller → Service → Repository** (routing tipis, logika di 
 e-absensi-backend/
 ├── main.go                 # Entrypoint: load .env, connect DB, jalankan server
 ├── config/                 # Konfigurasi app + koneksi database
-├── models/                 # Model GORM (Epic 1-8: users, roles, permissions, master data, schedules, attendances, leave, alpha, jurnal, absensi kegiatan)
-├── repositories/           # Query database (Epic 1-8 termasuk agregasi rekap, alpha tracking, jurnal, & absensi kegiatan)
-├── services/               # Logika bisnis (Epic 1-8 termasuk in-memory QR TTL 30s, auto-absent worker, & reminder jurnal)
-├── controllers/            # Handler HTTP (Epic 1-8 termasuk upload bukti foto/PDF & export .xlsx/.pdf)
+├── models/                 # Model GORM (Epic 1-10 & 13: users, roles, permissions, master data, schedules, attendances, leave, alpha, jurnal, absensi kegiatan, migrasi TA, activity_logs)
+├── repositories/           # Query database (Epic 1-10 termasuk agregasi rekap, alpha tracking, jurnal, & absensi kegiatan)
+├── services/               # Logika bisnis (Epic 1-10 & 13 termasuk QR TTL 30s, auto-absent, reminder jurnal, lifecycle worker F10.2/F10.3)
+├── controllers/            # Handler HTTP (Epic 1-10 & 13 termasuk upload bukti foto/PDF & export .xlsx/.pdf)
 ├── middlewares/            # AuthRequired, RequireRoles, RequirePermission, RequireAnyPermission, RateLimit, ErrorHandler
 ├── routes/                 # Registrasi seluruh route API (/api/v1)
-├── dto/                    # Request/Response DTO (Epic 1-8)
+├── dto/                    # Request/Response DTO (Epic 1-10)
 ├── utils/                  # JWT, password, OTP, mailer, XLSX builder/reader, response envelope, error
 ├── scripts/                # Script helper (gen-secrets, test-api.ps1 smoke test)
 └── .env                    # Kredensial (JANGAN di-commit)
@@ -275,7 +278,7 @@ Call Post "/api/v1/auth/logout-all" @{} $tok
 | `SMTP_USER`                | _(kosong)_                 | User SMTP                                                                                                                                    |
 | `SMTP_PASS`                | _(kosong)_                 | Password SMTP                                                                                                                                |
 | `SMTP_FROM`                | `E-Absensi <no-reply@...>` | Alamat pengirim                                                                                                                              |
-| `OTP_LENGTH`               | `6`                        | Panjang OTP dalam karakter (4–10), charset `A-Z` + `2-9`                                                                                     |
+| `OTP_LENGTH`               | `8`                        | Panjang OTP dalam karakter (4–10), charset `A-Z` + `2-9`                                                                                     |
 | `OTP_TTL`                  | `5m`                       | Masa berlaku kode OTP                                                                                                                        |
 | `OTP_RESEND_COOLDOWN`      | `60s`                      | Jeda minimum sebelum kirim ulang OTP                                                                                                         |
 | `OTP_MAX_RESEND_PER_HOUR`  | `5`                        | Batas jumlah pengiriman OTP per jam                                                                                                          |
@@ -545,13 +548,13 @@ Daftar skenario untuk memverifikasi Epic 1 & 2 secara manual (PowerShell). Kolom
 - Setiap `AUTH_SESSION_REVOKED` → bersihkan token & login ulang.
 - Setelah **ganti/reset password** atau **logout-all** → paksa login ulang (sesi lama hangus).
 - Perhatikan `device_info` saat login untuk memudahkan audit sesi.
-- **OTP sekarang 6 karakter alfanumerik uppercase** (contoh `A7K2Q9`), memakai `A-Z` + `2-9`; karakter `0/O/1/I/L` dihindari agar tidak ambigu.
+- **OTP sekarang 8 karakter alfanumerik uppercase** (contoh `A7K2Q9B3`), memakai `A-Z` + `2-9`; karakter `0/O/1/I/L` dihindari agar tidak ambigu.
 - Alur ganti/reset password: `request` → `verify-otp` (dapat `reset_token`) → `confirm`/`reset` (kirim `reset_token` + `new_password` + `confirm_password`).
 - `reset_token` berumur pendek dan **sekali pakai**; minta OTP baru otomatis membatalkan token lama.
 - Response OTP menyertakan `attempts_remaining`, `expires_at`, dan `retry_after_seconds` (saat cooldown).
 - Field error menyebut nama kolom: contoh `{ "field": "email", "code": "EMAIL_ALREADY_EXISTS", "message": "..." }` untuk manajemen akun; registrasi memakai `EMAIL_TAKEN`.
 - `confirm_password` wajib pada register, change password, dan reset password; nilainya harus sama dengan password baru.
-- `GET /roles` dan `GET /permissions/matrix` wajib Bearer token; masing-masing membutuhkan permission `role.assign` dan `permission.view`. Jangan hanya menyembunyikan menu di UI — server tetap menolak dengan `403 FORBIDDEN` bila permission tidak ada.
+- `GET /roles` wajib Bearer token dengan permission `role.assign`. Endpoint `GET /permissions/matrix` tidak diekspos sesuai aturan F2.7 PRD.
 - Semua endpoint `/api/v1/users` wajib **Bearer token + role `admin`**. UI Admin sebaiknya tetap menyembunyikan aksi yang tidak diizinkan, tetapi server adalah sumber kebenaran.
 - Response user **tidak pernah** memuat `password_hash` atau `google_id`. `POST /users` membuat akun staf tanpa password; jangan mengirim field password ke endpoint tersebut.
 - Payload `roles` memakai **nama role** (contoh `guru_mapel`), bukan `id`. Hanya role dengan `assignable: true` yang boleh dikirim. Role terkunci (`wali_kelas`, `siswa_inti`, `siswa`) dipertahankan otomatis saat `PUT /users/{id}/roles`.
@@ -653,4 +656,10 @@ Detail teknis: method `GET, POST, PUT, PATCH, DELETE, OPTIONS`; header `Origin, 
   - [x] Isi & Ubah Jurnal (`F7.1`), Lihat & Unduh PDF (`F7.2`), Export Excel (`F7.3`), Koreksi Admin (`F7.4`), Pengingat Jurnal Otomatis (`F7.5`)
 - [x] **Epic 8 — School Activity Attendance**
   - [x] Lihat Peserta Kegiatan (`F8.1`), Input/Ubah Absensi Kegiatan (`F8.2`), Sinkronisasi Otomatis Izin/Sakit (`F8.3`), Lihat/Filter/Koreksi (`F8.4`), Export Excel (`F8.5`)
-- [ ] … (total 14 Epic sesuai PRD)
+- [x] **Epic 9 — Homeroom Management**
+  - [x] Penugasan Wali Kelas (`F9.1`), Daftar Kelas & Wali Kelas (`F9.2`), Daftar Eligible & Undang Siswa (`F9.3`), Penetapan/Pencabutan Siswa Inti (`F9.4`), Anggota Kelas (`F9.5`)
+- [x] **Epic 10 — Academic Year Migration**
+  - [x] Preview & Eksekusi Migrasi Semester/Kenaikan Kelas (`F10.1`), Auto-Deaktivasi Tanpa Kelas 30 Hari (`F10.2`), Auto-Arsip Alumni 30 Hari (`F10.3`), Riwayat Migrasi (`F10.4`)
+- [x] **Epic 13 — Activity Log**
+  - [x] Audit log terstruktur dengan `is_system_actor` & `idempotency_key` (`GET /activity-logs`, `GET /activity-logs/:id`)
+- [ ] **Epic 11, 12, 14** (Reporting, Notification, Dashboard)

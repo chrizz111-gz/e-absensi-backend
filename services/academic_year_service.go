@@ -42,17 +42,16 @@ func (s *AcademicYearService) List(ctx context.Context, filter dto.AcademicYearL
 		return nil, err
 	}
 
-	semester := strings.ToLower(strings.TrimSpace(filter.ActiveSemester))
-	if semester != "" && semester != models.Semester1 && semester != models.Semester2 {
-		return nil, validationError("active_semester", utils.FieldInvalidSemester, "active_semester harus semester_1 atau semester_2")
+	if filter.Semester != nil && !isValidSemester(*filter.Semester) {
+		return nil, validationError("semester", utils.FieldInvalidSemester, "semester harus 1 atau 2")
 	}
 
 	items, total, err := s.years.List(repositories.AcademicYearListParams{
-		Page:           page,
-		Limit:          limit,
-		Q:              strings.TrimSpace(filter.Q),
-		IsActive:       filter.IsActive,
-		ActiveSemester: semester,
+		Page:     page,
+		Limit:    limit,
+		Q:        strings.TrimSpace(filter.Q),
+		IsActive: filter.IsActive,
+		Semester: filter.Semester,
 	})
 	if err != nil {
 		return nil, utils.ErrInternal
@@ -93,9 +92,8 @@ func (s *AcademicYearService) Create(ctx context.Context, actorID int64, req dto
 		return nil, validationError("name", utils.FieldTooLong, "name maksimal 20 karakter")
 	}
 
-	semester := strings.ToLower(strings.TrimSpace(req.ActiveSemester))
-	if semester != models.Semester1 && semester != models.Semester2 {
-		return nil, validationError("active_semester", utils.FieldInvalidSemester, "active_semester harus semester_1 atau semester_2")
+	if !isValidSemester(req.Semester) {
+		return nil, validationError("semester", utils.FieldInvalidSemester, "semester harus 1 atau 2")
 	}
 
 	startDate, err := parseDateField("start_date", req.StartDate)
@@ -129,11 +127,11 @@ func (s *AcademicYearService) Create(ctx context.Context, actorID int64, req dto
 	}
 
 	year := &models.AcademicYear{
-		Name:           name,
-		ActiveSemester: semester,
-		StartDate:      startDate,
-		EndDate:        endDate,
-		IsActive:       isActive,
+		Name:      name,
+		Semester:  req.Semester,
+		StartDate: startDate,
+		EndDate:   endDate,
+		IsActive:  isActive,
 	}
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -217,13 +215,12 @@ func (s *AcademicYearService) Update(ctx context.Context, actorID, id int64, req
 			}
 		}
 
-		if req.ActiveSemester != nil {
-			semester := strings.ToLower(strings.TrimSpace(*req.ActiveSemester))
-			if semester != models.Semester1 && semester != models.Semester2 {
-				return validationError("active_semester", utils.FieldInvalidSemester, "active_semester harus semester_1 atau semester_2")
+		if req.Semester != nil {
+			if !isValidSemester(*req.Semester) {
+				return validationError("semester", utils.FieldInvalidSemester, "semester harus 1 atau 2")
 			}
-			if semester != year.ActiveSemester {
-				updates["active_semester"] = semester
+			if *req.Semester != year.Semester {
+				updates["semester"] = *req.Semester
 			}
 		}
 
@@ -379,14 +376,18 @@ func toAcademicYearResponse(year *models.AcademicYear) dto.AcademicYearResponse 
 		endStr = &formatted
 	}
 	return dto.AcademicYearResponse{
-		ID:             year.ID,
-		Name:           year.Name,
-		ActiveSemester: year.ActiveSemester,
-		StartDate:      year.StartDate.Format(dateFormatYYYYMMDD),
-		EndDate:        endStr,
-		IsActive:       year.IsActive,
-		UpdatedAt:      year.UpdatedAt,
+		ID:        year.ID,
+		Name:      year.Name,
+		Semester:  year.Semester,
+		StartDate: year.StartDate.Format(dateFormatYYYYMMDD),
+		EndDate:   endStr,
+		IsActive:  year.IsActive,
+		UpdatedAt: year.UpdatedAt,
 	}
+}
+
+func isValidSemester(semester int16) bool {
+	return semester == models.Semester1 || semester == models.Semester2
 }
 
 func parseDateField(field, raw string) (time.Time, error) {

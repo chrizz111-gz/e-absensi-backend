@@ -43,12 +43,14 @@ type TeacherAttendanceUserSummary struct {
 type TeacherAttendanceResponse struct {
 	ID                     int64                         `json:"id"`
 	ScheduleID             int64                         `json:"schedule_id"`
+	ScheduledTeacherID     int64                         `json:"scheduled_teacher_id"`
 	Schedule               *ScheduleResponse             `json:"schedule,omitempty"`
 	Status                 string                        `json:"status"`
 	ScheduledTeacher       *ScheduleTeacherSummary       `json:"scheduled_teacher,omitempty"`
 	ConfirmedTeacherID     *int64                        `json:"confirmed_teacher_id"`
 	ConfirmedTeacher       *ScheduleTeacherSummary       `json:"confirmed_teacher,omitempty"`
 	IsSubstitute           bool                          `json:"is_substitute"`
+	IsSelfConfirmed        bool                          `json:"is_self_confirmed"`
 	ConfirmationMethod     *string                       `json:"confirmation_method"`
 	ConfirmedAt            *time.Time                    `json:"confirmed_at"`
 	GeneratedByUserID      *int64                        `json:"generated_by_user_id"`
@@ -56,6 +58,8 @@ type TeacherAttendanceResponse struct {
 	GeneratedBy            *TeacherAttendanceUserSummary `json:"generated_by,omitempty"`
 	Keterangan             *string                       `json:"keterangan"`
 	KeteranganUpdatedBy    *int64                        `json:"keterangan_updated_by"`
+	CorrectedByUserID      *int64                        `json:"corrected_by_user_id,omitempty"`
+	CorrectionReason       *string                       `json:"correction_reason,omitempty"`
 	AttendanceFormUnlocked bool                          `json:"attendance_form_unlocked"`
 	CreatedAt              time.Time                     `json:"created_at"`
 	UpdatedAt              time.Time                     `json:"updated_at"`
@@ -98,10 +102,30 @@ type AnnotateTeacherAttendanceRequest struct {
 }
 
 // CorrectTeacherAttendanceRequest adalah payload PATCH /teacher-attendance/{id}/correct (F6.4).
+// CorrectionReason adalah kontrak utama; Reason dipertahankan untuk kompatibilitas klien lama.
 type CorrectTeacherAttendanceRequest struct {
 	Status             string     `json:"status" binding:"required"`
 	ConfirmedTeacherID *int64     `json:"confirmed_teacher_id"`
+	CorrectionReason   string     `json:"correction_reason"`
 	Reason             string     `json:"reason"`
 	Keterangan         *string    `json:"keterangan"`
 	UpdatedAt          *time.Time `json:"updated_at" binding:"required"`
+}
+
+// CreateManualTeacherAttendanceRequest adalah payload POST /teacher-attendance/manual (F6.4).
+type CreateManualTeacherAttendanceRequest struct {
+	ScheduleID         int64   `json:"schedule_id" binding:"required"`
+	Status             string  `json:"status" binding:"required"`
+	ConfirmedTeacherID *int64  `json:"confirmed_teacher_id"`
+	CorrectionReason   string  `json:"correction_reason" binding:"required"`
+	Keterangan         *string `json:"keterangan"`
+}
+
+// ActiveScheduleForQRResponse adalah payload GET /teacher-attendance/qr/active-schedule
+// (F6.1). Status bernilai null bila slot berjalan belum memiliki data kehadiran guru.
+type ActiveScheduleForQRResponse struct {
+	Schedule            *ScheduleResponse       `json:"schedule"`
+	TeacherAttendanceID *int64                  `json:"teacher_attendance_id,omitempty"`
+	Status              *string                 `json:"status"`
+	ConfirmedTeacher    *ScheduleTeacherSummary `json:"confirmed_teacher,omitempty"`
 }

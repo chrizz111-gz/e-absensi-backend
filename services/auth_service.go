@@ -30,6 +30,7 @@ type ClientMeta struct {
 type AuthService struct {
 	db       *gorm.DB
 	users    *repositories.UserRepository
+	students *repositories.StudentRepository
 	roles    *repositories.RoleRepository
 	sessions *repositories.SessionRepository
 	google   utils.GoogleVerifier
@@ -42,6 +43,7 @@ func NewAuthService(db *gorm.DB, google utils.GoogleVerifier) *AuthService {
 	return &AuthService{
 		db:       db,
 		users:    repositories.NewUserRepository(db),
+		students: repositories.NewStudentRepository(db),
 		roles:    repositories.NewRoleRepository(db),
 		sessions: repositories.NewSessionRepository(db),
 		google:   google,
@@ -54,6 +56,13 @@ func NewAuthService(db *gorm.DB, google utils.GoogleVerifier) *AuthService {
 func (s *AuthService) RegisterStudent(ctx context.Context, req dto.RegisterStudentRequest) (*dto.UserResponse, error) {
 	email := strings.ToLower(strings.TrimSpace(req.Email))
 	nisn := strings.TrimSpace(req.NISN)
+	if !isValid10DigitNumeric(nisn) {
+		return nil, utils.NewValidationError([]utils.FieldError{{
+			Field:   "nisn",
+			Code:    utils.FieldInvalidNISN,
+			Message: "NISN wajib tepat 10 digit angka",
+		}})
+	}
 
 	emailExists, err := s.users.ExistsByEmail(email)
 	if err != nil {
@@ -96,10 +105,10 @@ func (s *AuthService) RegisterStudent(ctx context.Context, req dto.RegisterStude
 		Email:        email,
 		Username:     username,
 		PasswordHash: &hash,
-		NISN:         &nisn,
 		IsActive:     true,
 	}
 
+	now := s.now()
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txUsers := s.users.WithTx(tx)
 		if err := txUsers.Create(user); err != nil {
@@ -109,8 +118,9 @@ func (s *AuthService) RegisterStudent(ctx context.Context, req dto.RegisterStude
 			return err
 		}
 		student := models.Student{
-			UserID: user.ID,
-			NISN:   nisn,
+			UserID:            user.ID,
+			NISN:              nisn,
+			ClassUnassignedAt: &now,
 		}
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}},
@@ -129,7 +139,7 @@ func (s *AuthService) RegisterStudent(ctx context.Context, req dto.RegisterStude
 		Name:      user.Name,
 		Email:     user.Email,
 		Username:  user.Username,
-		NISN:      user.NISN,
+		NISN:      &nisn,
 		AvatarURL: user.AvatarURL,
 		IsActive:  user.IsActive,
 		Roles:     []string{roleSiswa.Name},
@@ -149,10 +159,6 @@ func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest, meta Clie
 		return nil, utils.ErrInternal
 	}
 
-	if !user.IsActive {
-		return nil, utils.ErrAccountInactive
-	}
-
 	if IsLocked(user, now) {
 		return nil, utils.ErrAccountLocked.WithMessage(lockMessage(user, now))
 	}
@@ -166,6 +172,10 @@ func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest, meta Clie
 			return nil, utils.ErrAccountLocked.WithMessage(lockMessage(user, now))
 		}
 		return nil, utils.ErrInvalidCredentials
+	}
+
+	if !user.IsActive {
+		return nil, utils.ErrAccountInactive
 	}
 
 	if err := s.users.ResetLoginFailure(user.ID); err != nil {
@@ -220,13 +230,15 @@ func (s *AuthService) GoogleLoginWithInput(ctx context.Context, req dto.GoogleLo
 		user, err = s.users.FindByEmail(claims.Email)
 		if err != nil {
 			if errors.Is(err, repositories.ErrNotFound) {
-				nisn := strings.TrimSpace(req.NISN)
-				if nisn == "" {
+				// Email belum terdaftar: registrasi mandiri siswa hanya dapat
+				// dilanjutkan bila NISN dikirim. Tanpa NISN, kembalikan profil
+				// Google agar frontend dapat mengisi form registrasi (F1.3).
+				if strings.TrimSpace(req.NISN) == "" {
 					return nil, utils.ErrAccountNotFound.WithData(dto.GoogleProfileData{
-						Email:     strings.ToLower(strings.TrimSpace(claims.Email)),
-						Name:      strings.TrimSpace(claims.Name),
-						AvatarURL: strings.TrimSpace(claims.Picture),
-					})
+						Email:     claims.Email,
+						Name:      claims.Name,
+						AvatarURL: claims.Picture,
+					}).WithMessage("Email Google Anda belum terdaftar di sistem. Lengkapi NISN untuk mendaftar sebagai siswa atau hubungi Admin untuk pembuatan akun staf.")
 				}
 				return s.registerGoogleStudent(ctx, claims, req, meta, now)
 			}
@@ -269,6 +281,13 @@ func (s *AuthService) GoogleLoginWithInput(ctx context.Context, req dto.GoogleLo
 // membuat profil students, lalu langsung menerbitkan sesi login.
 func (s *AuthService) registerGoogleStudent(ctx context.Context, claims *utils.GoogleClaims, req dto.GoogleLoginRequest, meta ClientMeta, now time.Time) (*dto.AuthResponse, error) {
 	nisn := strings.TrimSpace(req.NISN)
+	if !isValid10DigitNumeric(nisn) {
+		return nil, utils.NewValidationError([]utils.FieldError{{
+			Field:   "nisn",
+			Code:    utils.FieldInvalidNISN,
+			Message: "NISN wajib tepat 10 digit angka",
+		}})
+	}
 	nisnExists, err := s.users.ExistsByNISN(nisn)
 	if err != nil {
 		return nil, utils.ErrInternal
@@ -300,7 +319,6 @@ func (s *AuthService) registerGoogleStudent(ctx context.Context, claims *utils.G
 	user := &models.User{
 		Name:      name,
 		Email:     email,
-		NISN:      &nisn,
 		GoogleID:  &googleID,
 		AvatarURL: avatarURL,
 		IsActive:  true,
@@ -315,8 +333,9 @@ func (s *AuthService) registerGoogleStudent(ctx context.Context, claims *utils.G
 			return err
 		}
 		student := models.Student{
-			UserID: user.ID,
-			NISN:   nisn,
+			UserID:            user.ID,
+			NISN:              nisn,
+			ClassUnassignedAt: &now,
 		}
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}},
@@ -377,7 +396,7 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string, meta Cli
 		return nil, utils.ErrInternal
 	}
 
-	accessToken, err := utils.GenerateAccessToken(user.ID, user.Email, roleNames(roles))
+	accessToken, err := utils.GenerateAccessTokenWithSession(user.ID, user.Email, roleNames(roles), session.ID)
 	if err != nil {
 		return nil, utils.ErrInternal
 	}
@@ -411,6 +430,42 @@ func (s *AuthService) LogoutAll(ctx context.Context, userID int64) (int64, error
 }
 
 // issueSession membuat baris sesi baru lalu menerbitkan access + refresh token.
+// Me mengambil profil user terautentikasi beserta seluruh role dan ringkasan
+// profil siswa (NISN, class_id, siswa_inti_position) untuk ST /auth/me (F1.7).
+func (s *AuthService) Me(ctx context.Context, userID int64) (*dto.AuthMeResponse, error) {
+	user, err := s.users.FindByID(userID)
+	if err != nil {
+		if errors.Is(err, repositories.ErrNotFound) {
+			return nil, utils.ErrUnauthorized
+		}
+		return nil, utils.ErrInternal
+	}
+	if !user.IsActive || user.Archived {
+		return nil, utils.ErrAccountInactive
+	}
+
+	roles, err := s.users.GetRoles(user.ID)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+
+	resp := &dto.AuthMeResponse{UserResponse: toUserResponse(user, roles)}
+	if isStudent(roles) {
+		student, err := s.students.FindByUserID(user.ID)
+		if err != nil && !errors.Is(err, repositories.ErrNotFound) {
+			return nil, utils.ErrInternal
+		}
+		if student != nil {
+			resp.Student = &dto.AuthStudentSummary{
+				NISN:              student.NISN,
+				ClassID:           student.ClassID,
+				SiswaIntiPosition: student.SiswaIntiPosition,
+			}
+		}
+	}
+	return resp, nil
+}
+
 func (s *AuthService) issueSession(ctx context.Context, user *models.User, roles []models.Role, meta ClientMeta, now time.Time) (*dto.AuthResponse, error) {
 	refreshToken, err := utils.GenerateRefreshToken(user.ID, uuid.NewString())
 	if err != nil {
@@ -436,7 +491,7 @@ func (s *AuthService) issueSession(ctx context.Context, user *models.User, roles
 		return nil, utils.ErrInternal
 	}
 
-	accessToken, err := utils.GenerateAccessToken(user.ID, user.Email, roleNames(roles))
+	accessToken, err := utils.GenerateAccessTokenWithSession(user.ID, user.Email, roleNames(roles), session.ID)
 	if err != nil {
 		return nil, utils.ErrInternal
 	}
@@ -486,6 +541,18 @@ func roleNames(roles []models.Role) []string {
 		names = append(names, role.Name)
 	}
 	return names
+}
+
+func isValid10DigitNumeric(s string) bool {
+	if len(s) != 10 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // toUserResponse memetakan model user + role ke DTO yang aman.

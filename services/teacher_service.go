@@ -281,6 +281,9 @@ func (s *TeacherService) Update(ctx context.Context, actorID, id int64, req dto.
 		if appErr := asAppError(err); appErr != nil {
 			return nil, appErr
 		}
+		if mapped := mapTeacherWriteError(err); mapped != nil {
+			return nil, mapped
+		}
 		return nil, utils.ErrInternal
 	}
 
@@ -346,6 +349,9 @@ func mapTeacherWriteError(err error) *utils.AppError {
 	}
 	if pgErr.ConstraintName == "uq_teachers_user" {
 		return utils.ErrTeacherAlreadyExists.WithField("user_id", utils.CodeTeacherAlreadyExists, "Akun ini sudah memiliki profil guru")
+	}
+	if strings.Contains(pgErr.ConstraintName, "nip") {
+		return utils.ErrNIPAlreadyExists.WithField("nip", utils.CodeNIPAlreadyExists, "NIP sudah terdaftar pada guru lain")
 	}
 	return utils.ErrConflict
 }

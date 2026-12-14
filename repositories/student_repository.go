@@ -77,19 +77,12 @@ func (r *StudentRepository) FindByUserID(userID int64) (*models.Student, error) 
 	return &student, nil
 }
 
-// ExistsByNISN memeriksa apakah NISN sudah dipakai oleh siswa/user lain.
-func (r *StudentRepository) ExistsByNISN(nisn string, excludeStudentID, excludeUserID int64) (bool, error) {
+// ExistsByNISN memeriksa apakah NISN sudah dipakai oleh siswa lain pada tabel students.
+func (r *StudentRepository) ExistsByNISN(nisn string, excludeStudentID, _ int64) (bool, error) {
 	var count int64
 	q := strings.TrimSpace(nisn)
 	err := r.db.Model(&models.Student{}).
 		Where("nisn = ? AND id <> ?", q, excludeStudentID).
-		Count(&count).Error
-	if err != nil || count > 0 {
-		return count > 0, err
-	}
-
-	err = r.db.Model(&models.User{}).
-		Where("nisn = ? AND id <> ?", q, excludeUserID).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -101,7 +94,7 @@ func (r *StudentRepository) ListByClassID(classID int64) ([]models.Student, erro
 		Select("students.*").
 		Joins("JOIN users u ON u.id = students.user_id").
 		Preload("User").
-		Where("students.class_id = ? AND u.archived_at IS NULL", classID).
+		Where("students.class_id = ? AND u.is_active = true AND u.archived_at IS NULL", classID).
 		Order("u.name ASC, students.id ASC").
 		Find(&students).Error
 	return students, err

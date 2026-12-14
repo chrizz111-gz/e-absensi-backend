@@ -109,7 +109,9 @@ func (s *teacherQRStore) lookup(qrToken, backupCode string, now time.Time) (cach
 		return cachedTeacherQR{}, "", utils.ErrQRCodeInvalid
 	}
 	if now.After(entry.ExpiresAt) {
-		return cachedTeacherQR{}, "", utils.ErrQRCodeExpired
+		// Entri tetap dikembalikan agar pemanggil dapat membedakan QR yang
+		// kedaluwarsa karena TTL 30 detik dengan jadwal yang sudah berakhir.
+		return entry, method, utils.ErrQRCodeExpired
 	}
 	return entry, method, nil
 }
@@ -135,6 +137,7 @@ type TeacherAttendanceService struct {
 	teachers    *repositories.TeacherRepository
 	students    *repositories.StudentRepository
 	users       *repositories.UserRepository
+	holidays    *repositories.SchoolHolidayRepository
 	audit       AuditLogger
 	qrStore     *teacherQRStore
 	now         func() time.Time
@@ -153,6 +156,7 @@ func NewTeacherAttendanceService(db *gorm.DB, audit AuditLogger) *TeacherAttenda
 		teachers:    repositories.NewTeacherRepository(db),
 		students:    repositories.NewStudentRepository(db),
 		users:       repositories.NewUserRepository(db),
+		holidays:    repositories.NewSchoolHolidayRepository(db),
 		audit:       audit,
 		qrStore:     newTeacherQRStore(),
 		now:         time.Now,
@@ -203,11 +207,14 @@ func (s *TeacherAttendanceService) SyncExpiredUnconfirmedSchedules(ctx context.C
 				return err
 			}
 			if err := s.audit.LogTx(ctx, tx, AuditEvent{
-				ActorID:    0, // NULL = proses otomatis sistem
-				TargetType: TargetTypeTeacherAttendance,
-				TargetID:   item.ID,
-				Action:     ActionTeacherAttendanceMarkedAbsent,
-				Snapshot:   snapshot,
+				IsSystemActor:     true,
+				TargetType:        TargetTypeTeacherAttendance,
+				TargetID:          item.ID,
+				TargetDescription: fmt.Sprintf("Guru tidak hadir (Schedule#%d)", item.ScheduleID),
+				Action:            ActionTeacherAttendanceMarkedAbsent,
+				EpicSource:        EpicSourceKehadiranGuru,
+				Snapshot:          snapshot,
+				IdempotencyKey:    fmt.Sprintf("teacher_absent:%d", item.ScheduleID),
 			}); err != nil {
 				return err
 			}
@@ -222,7 +229,6 @@ func (s *TeacherAttendanceService) GenerateQR(ctx context.Context, actorID int64
 	now := s.now().In(jakartaLocation())
 	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
 	nowTimeStr := now.Format("15:04:05")
-	nowHHMM := now.Format("15:04")
 
 	// Tentukan cakupan kelas dan role pembuat QR (siswa_inti vs wali_kelas).
 	classIDs, generatedByRole, err := s.resolveQRGeneratorScope(actorID, actorRoles, req.ClassID)
@@ -245,9 +251,9 @@ func (s *TeacherAttendanceService) GenerateQR(ctx context.Context, actorID int64
 		if sched.ScheduleType != models.ScheduleTypeLesson {
 			return nil, utils.ErrScheduleTypeNotSupported
 		}
-		schedStart := normalizeTimeDB(sched.StartTime)
-		schedEnd := normalizeTimeDB(sched.EndTime)
-		if !sameDate(sched.ScheduleDate, todayDate) || nowHHMM < schedStart || nowHHMM > schedEnd {
+		schedStart := normalizeTimeHHMMSS(sched.StartTime)
+		schedEnd := normalizeTimeHHMMSS(sched.EndTime)
+		if !sameDate(sched.ScheduleDate, todayDate) || nowTimeStr < schedStart || nowTimeStr > schedEnd {
 			return nil, utils.ErrScheduleNotActive
 		}
 		targetSchedule = sched
@@ -260,6 +266,14 @@ func (s *TeacherAttendanceService) GenerateQR(ctx context.Context, actorID int64
 			return nil, utils.ErrScheduleNotActive
 		}
 		targetSchedule = &activeSchedules[0]
+	}
+
+	holiday, err := s.holidays.FindActiveByDate(targetSchedule.ScheduleDate)
+	if err != nil && !errors.Is(err, repositories.ErrNotFound) {
+		return nil, utils.ErrInternal
+	}
+	if holiday != nil {
+		return nil, utils.ErrScheduleNotActive.WithMessage("Tanggal jadwal merupakan hari libur aktif")
 	}
 
 	// Cek apakah kehadiran guru untuk jadwal ini sudah tercatat.
@@ -281,6 +295,9 @@ func (s *TeacherAttendanceService) GenerateQR(ctx context.Context, actorID int64
 	}
 
 	expiresAt := now.Add(teacherQRTTL)
+	if endAt, ok := scheduleEndTime(targetSchedule); ok && endAt.Before(expiresAt) {
+		expiresAt = endAt
+	}
 	entry := cachedTeacherQR{
 		ScheduleID:        targetSchedule.ID,
 		ClassID:           targetSchedule.ClassID,
@@ -318,11 +335,251 @@ func (s *TeacherAttendanceService) GenerateQR(ctx context.Context, actorID int64
 		QRToken:           qrToken,
 		BackupCode:        backupCode,
 		ExpiresAt:         expiresAt,
-		ExpiresInSeconds:  int(teacherQRTTL.Seconds()),
+		ExpiresInSeconds:  int(expiresAt.Sub(now).Seconds()),
 		GeneratedByUserID: actorID,
 		GeneratedByRole:   generatedByRole,
 		Schedule:          toScheduleResponse(targetSchedule),
 	}, nil
+}
+
+// GetActiveScheduleForQR mengembalikan satu slot jadwal pelajaran yang sedang
+// berlangsung untuk kelas yang berwenang beserta status kehadiran slot tersebut
+// (F6.1). Endpoint ini tidak membuka akses teacher_attendance.view penuh.
+func (s *TeacherAttendanceService) GetActiveScheduleForQR(ctx context.Context, actorID int64, actorRoles []string, req dto.GenerateTeacherQRRequest) (*dto.ActiveScheduleForQRResponse, error) {
+	now := s.now().In(jakartaLocation())
+	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
+	nowTimeStr := now.Format("15:04:05")
+
+	classIDs, _, err := s.resolveQRGeneratorScope(actorID, actorRoles, req.ClassID)
+	if err != nil {
+		return nil, err
+	}
+
+	var targetSchedule *models.Schedule
+	if req.ScheduleID != nil && *req.ScheduleID > 0 {
+		sched, err := s.schedules.FindByID(*req.ScheduleID)
+		if err != nil {
+			if errors.Is(err, repositories.ErrNotFound) {
+				return nil, utils.ErrScheduleNotFound
+			}
+			return nil, utils.ErrInternal
+		}
+		if !containsInt64(classIDs, sched.ClassID) {
+			return nil, utils.ErrForbidden.WithMessage("Anda hanya dapat melihat slot jadwal kelas Anda sendiri")
+		}
+		if sched.ScheduleType == models.ScheduleTypeLesson && sameDate(sched.ScheduleDate, todayDate) {
+			schedStart := normalizeTimeHHMMSS(sched.StartTime)
+			schedEnd := normalizeTimeHHMMSS(sched.EndTime)
+			if nowTimeStr >= schedStart && nowTimeStr <= schedEnd {
+				targetSchedule = sched
+			}
+		}
+	} else {
+		activeSchedules, err := s.attendances.FindActiveLessonSchedulesForClasses(classIDs, todayDate, nowTimeStr)
+		if err != nil {
+			return nil, utils.ErrInternal
+		}
+		if len(activeSchedules) > 0 {
+			targetSchedule = &activeSchedules[0]
+		}
+	}
+
+	if targetSchedule == nil {
+		return &dto.ActiveScheduleForQRResponse{Schedule: nil, Status: nil}, nil
+	}
+
+	holiday, err := s.holidays.FindActiveByDate(targetSchedule.ScheduleDate)
+	if err != nil && !errors.Is(err, repositories.ErrNotFound) {
+		return nil, utils.ErrInternal
+	}
+	if holiday != nil {
+		return &dto.ActiveScheduleForQRResponse{Schedule: nil, Status: nil}, nil
+	}
+
+	schedResp := toScheduleResponse(targetSchedule)
+	resp := &dto.ActiveScheduleForQRResponse{Schedule: &schedResp}
+
+	existing, err := s.attendances.FindByScheduleID(targetSchedule.ID)
+	if err != nil && !errors.Is(err, repositories.ErrNotFound) {
+		return nil, utils.ErrInternal
+	}
+	if existing != nil {
+		status := existing.Status
+		resp.TeacherAttendanceID = &existing.ID
+		resp.Status = &status
+		if existing.ConfirmedTeacher != nil {
+			resp.ConfirmedTeacher = &dto.ScheduleTeacherSummary{
+				ID:       existing.ConfirmedTeacher.ID,
+				UserID:   existing.ConfirmedTeacher.UserID,
+				Name:     existing.ConfirmedTeacher.User.Name,
+				Email:    existing.ConfirmedTeacher.User.Email,
+				NIP:      existing.ConfirmedTeacher.NIP,
+				IsActive: existing.ConfirmedTeacher.User.IsActive,
+			}
+		}
+	}
+	return resp, nil
+}
+
+// CreateManual mencatat kehadiran guru secara manual oleh Admin/Waka Kurikulum
+// pada jadwal pelajaran non-libur yang belum memiliki baris kehadiran (F6.4).
+func (s *TeacherAttendanceService) CreateManual(ctx context.Context, actorID int64, actorRoles []string, req dto.CreateManualTeacherAttendanceRequest) (*dto.TeacherAttendanceResponse, error) {
+	if !hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum) {
+		return nil, utils.ErrForbidden
+	}
+	if req.ScheduleID <= 0 {
+		return nil, validationError("schedule_id", utils.FieldRequired, "schedule_id wajib diisi")
+	}
+
+	targetStatus := strings.ToLower(strings.TrimSpace(req.Status))
+	if targetStatus != models.TeacherAttendanceStatusHadir &&
+		targetStatus != models.TeacherAttendanceStatusGuruPengganti &&
+		targetStatus != models.TeacherAttendanceStatusTidakHadir {
+		return nil, validationError("status", utils.FieldInvalidStatus, "status harus hadir, guru_pengganti, atau tidak_hadir")
+	}
+
+	reason := strings.TrimSpace(req.CorrectionReason)
+	if reason == "" {
+		return nil, utils.ErrReasonRequired.WithField("correction_reason", utils.CodeReasonRequired, "Alasan pencatatan manual wajib diisi")
+	}
+	if len([]rune(reason)) > 500 {
+		return nil, validationError("correction_reason", utils.FieldTooLong, "Alasan koreksi maksimal 500 karakter")
+	}
+
+	var keteranganPtr *string
+	if req.Keterangan != nil {
+		trimmed := strings.TrimSpace(*req.Keterangan)
+		if len([]rune(trimmed)) > 500 {
+			return nil, validationError("keterangan", utils.FieldTooLong, "keterangan maksimal 500 karakter")
+		}
+		if trimmed != "" {
+			keteranganPtr = &trimmed
+		}
+	}
+
+	schedule, err := s.schedules.FindByID(req.ScheduleID)
+	if err != nil {
+		if errors.Is(err, repositories.ErrNotFound) {
+			return nil, utils.ErrScheduleNotFound
+		}
+		return nil, utils.ErrInternal
+	}
+	if schedule.ScheduleType != models.ScheduleTypeLesson {
+		return nil, utils.ErrScheduleTypeNotSupported
+	}
+
+	holiday, err := s.holidays.FindActiveByDate(schedule.ScheduleDate)
+	if err != nil && !errors.Is(err, repositories.ErrNotFound) {
+		return nil, utils.ErrInternal
+	}
+	if holiday != nil {
+		return nil, utils.ErrScheduleNotActive.WithMessage("Jadwal berada pada hari libur aktif")
+	}
+
+	existing, err := s.attendances.FindByScheduleID(schedule.ID)
+	if err != nil && !errors.Is(err, repositories.ErrNotFound) {
+		return nil, utils.ErrInternal
+	}
+	if existing != nil {
+		return nil, utils.ErrTeacherAttendanceAlreadyRecorded
+	}
+
+	now := s.now()
+	var confirmedTeacherID *int64
+	var confirmedAt *time.Time
+	confirmationMethod := models.ConfirmationMethodManualCorrect
+
+	switch targetStatus {
+	case models.TeacherAttendanceStatusTidakHadir:
+		if req.ConfirmedTeacherID != nil {
+			return nil, validationError("confirmed_teacher_id", utils.FieldInvalidConfirmedTeacher, "Untuk status tidak_hadir, confirmed_teacher_id wajib null")
+		}
+	case models.TeacherAttendanceStatusHadir:
+		if req.ConfirmedTeacherID != nil && *req.ConfirmedTeacherID != schedule.TeacherID {
+			return nil, validationError("confirmed_teacher_id", utils.FieldInvalidConfirmedTeacher, "Untuk status hadir, confirmed_teacher_id harus sama dengan guru terjadwal")
+		}
+		teacherID := schedule.TeacherID
+		confirmedTeacherID = &teacherID
+		confirmedAt = &now
+	case models.TeacherAttendanceStatusGuruPengganti:
+		if req.ConfirmedTeacherID == nil || *req.ConfirmedTeacherID <= 0 {
+			return nil, validationError("confirmed_teacher_id", utils.FieldInvalidConfirmedTeacher, "confirmed_teacher_id wajib diisi untuk status guru_pengganti")
+		}
+		if *req.ConfirmedTeacherID == schedule.TeacherID {
+			return nil, validationError("confirmed_teacher_id", utils.FieldInvalidConfirmedTeacher, "Guru pengganti harus berbeda dari guru terjadwal")
+		}
+		subTeacher, err := s.teachers.FindByID(*req.ConfirmedTeacherID)
+		if err != nil {
+			if errors.Is(err, repositories.ErrNotFound) {
+				return nil, utils.ErrTeacherNotFound
+			}
+			return nil, utils.ErrInternal
+		}
+		if !subTeacher.User.IsActive {
+			return nil, validationError("confirmed_teacher_id", utils.FieldInvalidConfirmedTeacher, "Akun guru pengganti sedang tidak aktif")
+		}
+		teacherID := subTeacher.ID
+		confirmedTeacherID = &teacherID
+		confirmedAt = &now
+	}
+
+	record := &models.TeacherAttendance{
+		ScheduleID:         schedule.ID,
+		ScheduledTeacherID: schedule.TeacherID,
+		Status:             targetStatus,
+		ConfirmedTeacherID: confirmedTeacherID,
+		ConfirmationMethod: &confirmationMethod,
+		ConfirmedAt:        confirmedAt,
+		IsSelfConfirmed:    false,
+		Keterangan:         keteranganPtr,
+		CorrectedByUserID:  &actorID,
+		CorrectionReason:   &reason,
+		CreatedAt:          now,
+		UpdatedAt:          now,
+	}
+
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txAtt := s.attendances.WithTx(tx)
+		if err := txAtt.Create(record); err != nil {
+			return err
+		}
+
+		snapshot, err := marshalAuditSnapshot(map[string]interface{}{
+			"id":                   record.ID,
+			"schedule_id":          record.ScheduleID,
+			"status":               record.Status,
+			"scheduled_teacher_id": record.ScheduledTeacherID,
+			"confirmed_teacher_id": record.ConfirmedTeacherID,
+			"confirmation_method":  confirmationMethod,
+			"correction_reason":    reason,
+		})
+		if err != nil {
+			return utils.ErrInternal
+		}
+		return s.audit.LogTx(ctx, tx, AuditEvent{
+			ActorID:    actorID,
+			TargetType: TargetTypeTeacherAttendance,
+			TargetID:   record.ID,
+			Action:     ActionTeacherAttendanceCorrected,
+			Snapshot:   snapshot,
+		})
+	})
+	if err != nil {
+		if appErr := asAppError(err); appErr != nil {
+			return nil, appErr
+		}
+		if isUniqueViolation(err) {
+			return nil, utils.ErrTeacherAttendanceAlreadyRecorded
+		}
+		return nil, utils.ErrInternal
+	}
+
+	full, err := s.attendances.FindByID(record.ID)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+	resp := toTeacherAttendanceResponse(full)
+	return &resp, nil
 }
 
 // Confirm memvalidasi scan QR atau input kode cadangan dari Guru Mapel dan
@@ -347,6 +604,11 @@ func (s *TeacherAttendanceService) Confirm(ctx context.Context, actorID int64, r
 	now := s.now().In(jakartaLocation())
 	entry, method, err := s.qrStore.lookup(qrToken, backupCode, now)
 	if err != nil {
+		if err == utils.ErrQRCodeExpired && entry.ScheduleID > 0 {
+			if sched, schedErr := s.schedules.FindByID(entry.ScheduleID); schedErr == nil && isScheduleWindowClosed(sched, now) {
+				return nil, utils.ErrScheduleWindowClosed
+			}
+		}
 		return nil, err
 	}
 
@@ -359,6 +621,11 @@ func (s *TeacherAttendanceService) Confirm(ctx context.Context, actorID int64, r
 	}
 	if schedule.ScheduleType != models.ScheduleTypeLesson {
 		return nil, utils.ErrScheduleTypeNotSupported
+	}
+
+	// Tolak konfirmasi QR jika now > schedule.end_time (422 SCHEDULE_WINDOW_CLOSED).
+	if isScheduleWindowClosed(schedule, now) {
+		return nil, utils.ErrScheduleWindowClosed
 	}
 
 	// Cek apakah kehadiran untuk jadwal ini sudah tercatat sebelumnya.
@@ -379,15 +646,18 @@ func (s *TeacherAttendanceService) Confirm(ctx context.Context, actorID int64, r
 	generatedByUserID := entry.GeneratedByUserID
 	generatedByRole := entry.GeneratedByRole
 	confirmedAt := now
+	isSelfConfirmed := entry.GeneratedByUserID == actorID
 
 	record := &models.TeacherAttendance{
 		ScheduleID:         schedule.ID,
+		ScheduledTeacherID: schedule.TeacherID,
 		Status:             status,
 		ConfirmedTeacherID: &confirmedTeacherID,
 		ConfirmationMethod: &method,
 		ConfirmedAt:        &confirmedAt,
 		GeneratedByUserID:  &generatedByUserID,
 		GeneratedByRole:    &generatedByRole,
+		IsSelfConfirmed:    isSelfConfirmed,
 	}
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -406,6 +676,7 @@ func (s *TeacherAttendanceService) Confirm(ctx context.Context, actorID int64, r
 			"confirmed_at":         confirmedAt,
 			"generated_by_user_id": generatedByUserID,
 			"generated_by_role":    generatedByRole,
+			"is_self_confirmed":    record.IsSelfConfirmed,
 		})
 		if err != nil {
 			return utils.ErrInternal
@@ -624,15 +895,15 @@ func (s *TeacherAttendanceService) CorrectStatus(ctx context.Context, actorID, i
 		return nil, validationError("status", utils.FieldInvalidStatus, "status harus hadir, guru_pengganti, atau tidak_hadir")
 	}
 
-	reason := strings.TrimSpace(req.Reason)
-	if reason == "" && req.Keterangan != nil {
-		reason = strings.TrimSpace(*req.Keterangan)
+	reason := strings.TrimSpace(req.CorrectionReason)
+	if reason == "" {
+		reason = strings.TrimSpace(req.Reason)
 	}
 	if reason == "" {
-		return nil, utils.ErrReasonRequired.WithField("reason", utils.CodeReasonRequired, "Alasan koreksi wajib diisi")
+		return nil, utils.ErrReasonRequired.WithField("correction_reason", utils.CodeReasonRequired, "Alasan koreksi wajib diisi")
 	}
 	if len([]rune(reason)) > 500 {
-		return nil, validationError("reason", utils.FieldTooLong, "Alasan koreksi maksimal 500 karakter")
+		return nil, validationError("correction_reason", utils.FieldTooLong, "Alasan koreksi maksimal 500 karakter")
 	}
 
 	now := s.now()
@@ -659,38 +930,38 @@ func (s *TeacherAttendanceService) CorrectStatus(ctx context.Context, actorID, i
 		}
 
 		updates := map[string]interface{}{
-			"keterangan":            reason,
-			"keterangan_updated_by": actorID,
-			"updated_at":            now,
+			"corrected_by_user_id": actorID,
+			"correction_reason":    reason,
+			"is_self_confirmed":    false,
+			"updated_at":           now,
 		}
 
 		switch targetStatus {
 		case models.TeacherAttendanceStatusTidakHadir:
+			if req.ConfirmedTeacherID != nil {
+				return validationError("confirmed_teacher_id", utils.FieldInvalidConfirmedTeacher, "Untuk status tidak_hadir, confirmed_teacher_id wajib null")
+			}
 			updates["status"] = models.TeacherAttendanceStatusTidakHadir
 			updates["confirmed_teacher_id"] = nil
-			updates["confirmation_method"] = nil
+			updates["confirmation_method"] = models.ConfirmationMethodManualCorrect
 			updates["confirmed_at"] = nil
-			updates["generated_by_user_id"] = nil
-			updates["generated_by_role"] = nil
 
 		case models.TeacherAttendanceStatusHadir:
 			confirmedID := schedule.TeacherID
 			if req.ConfirmedTeacherID != nil && *req.ConfirmedTeacherID != schedule.TeacherID {
-				return validationError("confirmed_teacher_id", utils.FieldInvalidID, "Untuk status hadir, confirmed_teacher_id harus sesuai dengan guru terjadwal")
+				return validationError("confirmed_teacher_id", utils.FieldInvalidConfirmedTeacher, "Untuk status hadir, confirmed_teacher_id harus sama dengan guru terjadwal")
 			}
 			updates["status"] = models.TeacherAttendanceStatusHadir
 			updates["confirmed_teacher_id"] = confirmedID
-			updates["confirmation_method"] = models.TeacherConfirmationKoreksiAdmin
+			updates["confirmation_method"] = models.ConfirmationMethodManualCorrect
 			updates["confirmed_at"] = now
-			updates["generated_by_user_id"] = nil
-			updates["generated_by_role"] = nil
 
 		case models.TeacherAttendanceStatusGuruPengganti:
 			if req.ConfirmedTeacherID == nil || *req.ConfirmedTeacherID <= 0 {
-				return validationError("confirmed_teacher_id", utils.FieldRequired, "confirmed_teacher_id wajib diisi untuk status guru_pengganti")
+				return validationError("confirmed_teacher_id", utils.FieldInvalidConfirmedTeacher, "confirmed_teacher_id wajib diisi untuk status guru_pengganti")
 			}
 			if *req.ConfirmedTeacherID == schedule.TeacherID {
-				return validationError("confirmed_teacher_id", utils.FieldInvalidID, "Guru pengganti harus berbeda dari guru terjadwal")
+				return validationError("confirmed_teacher_id", utils.FieldInvalidConfirmedTeacher, "Guru pengganti harus berbeda dari guru terjadwal")
 			}
 			subTeacher, err := txTeachers.FindByID(*req.ConfirmedTeacherID)
 			if err != nil {
@@ -700,14 +971,12 @@ func (s *TeacherAttendanceService) CorrectStatus(ctx context.Context, actorID, i
 				return utils.ErrInternal
 			}
 			if !subTeacher.User.IsActive {
-				return validationError("confirmed_teacher_id", utils.FieldInvalidStatus, "Akun guru pengganti sedang tidak aktif")
+				return validationError("confirmed_teacher_id", utils.FieldInvalidConfirmedTeacher, "Akun guru pengganti sedang tidak aktif")
 			}
 			updates["status"] = models.TeacherAttendanceStatusGuruPengganti
 			updates["confirmed_teacher_id"] = subTeacher.ID
-			updates["confirmation_method"] = models.TeacherConfirmationKoreksiAdmin
+			updates["confirmation_method"] = models.ConfirmationMethodManualCorrect
 			updates["confirmed_at"] = now
-			updates["generated_by_user_id"] = nil
-			updates["generated_by_role"] = nil
 		}
 
 		rows, err := txAtt.Update(id, locked.UpdatedAt, updates)
@@ -725,7 +994,7 @@ func (s *TeacherAttendanceService) CorrectStatus(ctx context.Context, actorID, i
 			"status_after":                updates["status"],
 			"confirmed_teacher_id_before": locked.ConfirmedTeacherID,
 			"confirmed_teacher_id_after":  updates["confirmed_teacher_id"],
-			"reason":                      reason,
+			"correction_reason":           reason,
 		})
 		if err != nil {
 			return utils.ErrInternal
@@ -794,8 +1063,10 @@ func (s *TeacherAttendanceService) Export(ctx context.Context, actorID int64, ac
 		"Status Kehadiran",
 		"Guru Hadir / Pengganti",
 		"Metode Konfirmasi",
+		"Konfirmasi Mandiri",
 		"Waktu Konfirmasi",
 		"Keterangan",
+		"Alasan Koreksi",
 	})
 
 	for idx, item := range items {
@@ -822,6 +1093,10 @@ func (s *TeacherAttendanceService) Export(ctx context.Context, actorID int64, ac
 		if item.ConfirmationMethod != nil {
 			methodStr = *item.ConfirmationMethod
 		}
+		selfConfirmedStr := "Tidak"
+		if item.IsSelfConfirmed {
+			selfConfirmedStr = "Ya"
+		}
 		confirmedAtStr := "-"
 		if item.ConfirmedAt != nil {
 			confirmedAtStr = item.ConfirmedAt.In(jakartaLocation()).Format("2006-01-02 15:04:05")
@@ -829,6 +1104,10 @@ func (s *TeacherAttendanceService) Export(ctx context.Context, actorID int64, ac
 		ketStr := ""
 		if item.Keterangan != nil {
 			ketStr = *item.Keterangan
+		}
+		corrReasonStr := ""
+		if item.CorrectionReason != nil {
+			corrReasonStr = *item.CorrectionReason
 		}
 
 		rows = append(rows, []string{
@@ -843,8 +1122,10 @@ func (s *TeacherAttendanceService) Export(ctx context.Context, actorID int64, ac
 			item.Status,
 			confirmedTeacherName,
 			methodStr,
+			selfConfirmedStr,
 			confirmedAtStr,
 			ketStr,
+			corrReasonStr,
 		})
 	}
 
@@ -857,6 +1138,18 @@ func (s *TeacherAttendanceService) Export(ctx context.Context, actorID int64, ac
 		dateFrom.Format(dateFormatYYYYMMDD),
 		dateTo.Format(dateFormatYYYYMMDD),
 	)
+	if snap, snapErr := marshalAuditSnapshot(map[string]interface{}{
+		"date_from": dateFrom.Format(dateFormatYYYYMMDD),
+		"date_to":   dateTo.Format(dateFormatYYYYMMDD),
+		"total":     len(items),
+	}); snapErr == nil {
+		_ = s.audit.LogTx(ctx, s.db, AuditEvent{
+			ActorID:    actorID,
+			TargetType: TargetTypeTeacherAttendance,
+			Action:     "TEACHER_ATTENDANCE_EXPORTED",
+			Snapshot:   snap,
+		})
+	}
 	return content, filename, nil
 }
 
@@ -906,6 +1199,9 @@ func (s *TeacherAttendanceService) applyTeacherAttendanceScoping(actorID int64, 
 			return nil
 		}
 		tid := teacher.ID
+		if params.TeacherID != nil && *params.TeacherID != tid {
+			return utils.ErrForbidden
+		}
 		params.RestrictToTeacherID = &tid
 		return nil
 	}
@@ -967,7 +1263,7 @@ func (s *TeacherAttendanceService) resolveTeacherAttendanceDateRange(fromStr, to
 	}
 
 	if fromDate.After(toDate) {
-		return time.Time{}, time.Time{}, validationError("date_to", utils.FieldInvalidDateRange, "date_from tidak boleh lebih besar dari date_to")
+		return time.Time{}, time.Time{}, utils.ErrInvalidDateRange.WithField("date_to", utils.FieldInvalidDateRange, "date_from tidak boleh lebih besar dari date_to")
 	}
 	return fromDate, toDate, nil
 }
@@ -979,15 +1275,19 @@ func toTeacherAttendanceResponse(rec *models.TeacherAttendance) dto.TeacherAtten
 	resp := dto.TeacherAttendanceResponse{
 		ID:                     rec.ID,
 		ScheduleID:             rec.ScheduleID,
+		ScheduledTeacherID:     rec.ScheduledTeacherID,
 		Status:                 rec.Status,
 		ConfirmedTeacherID:     rec.ConfirmedTeacherID,
 		IsSubstitute:           isSubstitute,
+		IsSelfConfirmed:        rec.IsSelfConfirmed,
 		ConfirmationMethod:     rec.ConfirmationMethod,
 		ConfirmedAt:            rec.ConfirmedAt,
 		GeneratedByUserID:      rec.GeneratedByUserID,
 		GeneratedByRole:        rec.GeneratedByRole,
 		Keterangan:             rec.Keterangan,
 		KeteranganUpdatedBy:    rec.KeteranganUpdatedBy,
+		CorrectedByUserID:      rec.CorrectedByUserID,
+		CorrectionReason:       rec.CorrectionReason,
 		AttendanceFormUnlocked: unlocked,
 		CreatedAt:              rec.CreatedAt,
 		UpdatedAt:              rec.UpdatedAt,
@@ -1084,3 +1384,46 @@ func isUniqueViolation(err error) bool {
 	return errors.Is(err, gorm.ErrDuplicatedKey)
 }
 
+// isScheduleWindowClosed menentukan apakah konfirmasi sudah melewati tanggal
+// atau jam selesai jadwal (batas tegas SCHEDULE_WINDOW_CLOSED).
+func isScheduleWindowClosed(schedule *models.Schedule, now time.Time) bool {
+	now = now.In(jakartaLocation())
+	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
+	schedDate := time.Date(schedule.ScheduleDate.Year(), schedule.ScheduleDate.Month(), schedule.ScheduleDate.Day(), 0, 0, 0, 0, jakartaLocation())
+	if schedDate.Before(todayDate) {
+		return true
+	}
+	if schedDate.After(todayDate) {
+		return false
+	}
+	return now.Format("15:04:05") > normalizeTimeHHMMSS(schedule.EndTime)
+}
+
+// scheduleEndTime mengembalikan waktu selesai absolut jadwal pada zona WIB.
+func scheduleEndTime(schedule *models.Schedule) (time.Time, bool) {
+	parsed, err := time.ParseInLocation("15:04:05", normalizeTimeHHMMSS(schedule.EndTime), jakartaLocation())
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Date(
+		schedule.ScheduleDate.Year(),
+		schedule.ScheduleDate.Month(),
+		schedule.ScheduleDate.Day(),
+		parsed.Hour(),
+		parsed.Minute(),
+		parsed.Second(),
+		0,
+		jakartaLocation(),
+	), true
+}
+
+func normalizeTimeHHMMSS(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if t, err := time.Parse("15:04:05", trimmed); err == nil {
+		return t.Format("15:04:05")
+	}
+	if t, err := time.Parse("15:04", trimmed); err == nil {
+		return t.Format("15:04:05")
+	}
+	return trimmed
+}

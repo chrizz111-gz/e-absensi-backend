@@ -87,14 +87,25 @@ func durationFromEnv(key string, fallback time.Duration) time.Duration {
 // GenerateAccessToken issues a short-lived access token (default 15 minutes)
 // carrying the user's identity and the union of all roles they own.
 func GenerateAccessToken(userID int64, email string, roles []string) (string, error) {
+	return GenerateAccessTokenWithSession(userID, email, roles, 0)
+}
+
+// GenerateAccessTokenWithSession issues an access token bound to a session ID
+// so F1.4 can revoke other devices while keeping the active session alive.
+func GenerateAccessTokenWithSession(userID int64, email string, roles []string, sessionID int64) (string, error) {
 	secret, err := accessSecret()
 	if err != nil {
 		return "", err
+	}
+	var sid string
+	if sessionID > 0 {
+		sid = fmt.Sprintf("%d", sessionID)
 	}
 	return signToken(secret, Claims{
 		UserID:    userID,
 		Email:     email,
 		Roles:     roles,
+		SessionID: sid,
 		TokenType: AccessToken,
 	}, durationFromEnv("JWT_ACCESS_TTL", defaultAccessTTL))
 }

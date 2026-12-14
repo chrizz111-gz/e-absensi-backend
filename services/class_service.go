@@ -40,8 +40,8 @@ func NewClassService(db *gorm.DB, audit AuditLogger) *ClassService {
 	}
 }
 
-// List mengambil daftar kelas dengan pencarian dan filter.
-func (s *ClassService) List(ctx context.Context, filter dto.ClassListFilter) (*dto.ClassListResponse, error) {
+// List mengambil daftar kelas dengan pencarian, filter, dan role scoping (F3.3).
+func (s *ClassService) List(ctx context.Context, actorID int64, actorRoles []string, filter dto.ClassListFilter) (*dto.ClassListResponse, error) {
 	page, limit, err := normalizePageLimit(filter.Page, filter.Limit)
 	if err != nil {
 		return nil, err
@@ -51,6 +51,15 @@ func (s *ClassService) List(ctx context.Context, filter dto.ClassListFilter) (*d
 		return nil, validationError("grade_level", utils.FieldInvalidGradeLevel, "grade_level harus 10, 11, atau 12")
 	}
 
+	restrictIDs, schoolWide, err := s.allowedClassIDsForActor(actorID, actorRoles)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+	var restrictPtr *[]int64
+	if !schoolWide {
+		restrictPtr = &restrictIDs
+	}
+
 	items, total, err := s.classes.List(repositories.ClassListParams{
 		Page:           page,
 		Limit:          limit,
@@ -58,6 +67,7 @@ func (s *ClassService) List(ctx context.Context, filter dto.ClassListFilter) (*d
 		AcademicYearID: filter.AcademicYearID,
 		GradeLevel:     filter.GradeLevel,
 		IsActive:       filter.IsActive,
+		RestrictIDs:    restrictPtr,
 	})
 	if err != nil {
 		return nil, utils.ErrInternal
@@ -83,9 +93,7 @@ func (s *ClassService) List(ctx context.Context, filter dto.ClassListFilter) (*d
 	}, nil
 }
 
-// Get mengambil detail satu kelas. Jika diakses oleh Siswa/Siswa Inti untuk
-// kelas selain kelasnya sendiri, daftar anggota siswa disembunyikan untuk
-// mencegah kebocoran data (F3.3).
+// Get mengambil detail satu kelas dengan role scoping dan privasi anggota (F3.3).
 func (s *ClassService) Get(ctx context.Context, actorID int64, actorRoles []string, id int64) (*dto.ClassResponse, error) {
 	class, err := s.classes.FindByID(id)
 	if err != nil {
@@ -95,28 +103,40 @@ func (s *ClassService) Get(ctx context.Context, actorID int64, actorRoles []stri
 		return nil, utils.ErrInternal
 	}
 
+	allowedIDs, schoolWide, err := s.allowedClassIDsForActor(actorID, actorRoles)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+	if !schoolWide && !containsInt64(allowedIDs, class.ID) {
+		return nil, utils.ErrForbidden
+	}
+
 	counts, err := s.classes.CountStudentsByClassIDs([]int64{class.ID})
 	if err != nil {
 		return nil, utils.ErrInternal
 	}
 
-	canSeeMembers := s.canViewClassRoster(actorID, actorRoles, class.ID)
+	fullRoster, studentRoster := s.rosterVisibility(actorID, actorRoles, class)
 	var members []dto.ClassStudentSummary
-	if canSeeMembers {
+	if fullRoster || studentRoster {
 		studentRows, err := s.students.ListByClassID(class.ID)
 		if err != nil {
 			return nil, utils.ErrInternal
 		}
 		members = make([]dto.ClassStudentSummary, 0, len(studentRows))
 		for _, st := range studentRows {
-			members = append(members, dto.ClassStudentSummary{
-				ID:       st.ID,
-				UserID:   st.UserID,
-				Name:     st.User.Name,
-				Email:    st.User.Email,
-				NISN:     st.NISN,
-				IsActive: st.User.IsActive,
-			})
+			summary := dto.ClassStudentSummary{
+				ID:                st.ID,
+				UserID:            st.UserID,
+				Name:              st.User.Name,
+				SiswaIntiPosition: st.SiswaIntiPosition,
+				IsActive:          st.User.IsActive,
+			}
+			if fullRoster {
+				summary.Email = st.User.Email
+				summary.NISN = st.NISN
+			}
+			members = append(members, summary)
 		}
 	}
 
@@ -366,21 +386,78 @@ func (s *ClassService) Delete(ctx context.Context, actorID, id int64) error {
 	return nil
 }
 
-// canViewClassRoster menentukan apakah pemanggil boleh melihat daftar anggota
-// siswa pada kelas tertentu. Staf boleh melihat semua; Siswa/Siswa Inti hanya
-// boleh melihat daftar anggota kelasnya sendiri.
-func (s *ClassService) canViewClassRoster(actorID int64, actorRoles []string, classID int64) bool {
+func (s *ClassService) allowedClassIDsForActor(actorID int64, actorRoles []string) ([]int64, bool, error) {
 	for _, r := range actorRoles {
-		switch r {
-		case models.RoleAdmin, models.RoleWakaKurikulum, models.RoleWakaKesiswaan, models.RoleGuruMapel, models.RoleWaliKelas:
-			return true
+		if r == models.RoleAdmin || r == models.RoleWakaKurikulum || r == models.RoleWakaKesiswaan {
+			return nil, true, nil
 		}
 	}
-	student, err := s.students.FindByUserID(actorID)
-	if err != nil || student.ClassID == nil {
-		return false
+	seen := make(map[int64]bool)
+	var ids []int64
+	addIDs := func(list []int64) {
+		for _, id := range list {
+			if id > 0 && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
 	}
-	return *student.ClassID == classID
+
+	for _, r := range actorRoles {
+		switch r {
+		case models.RoleWaliKelas:
+			var homeroomIDs []int64
+			if err := s.db.Table("classes").Where("wali_kelas_user_id = ?", actorID).Pluck("id", &homeroomIDs).Error; err != nil {
+				return nil, false, err
+			}
+			addIDs(homeroomIDs)
+		case models.RoleGuruMapel:
+			var schedIDs []int64
+			if err := s.db.Table("schedules s").
+				Joins("JOIN teachers t ON t.id = s.teacher_id").
+				Where("t.user_id = ?", actorID).
+				Distinct("s.class_id").
+				Pluck("s.class_id", &schedIDs).Error; err != nil {
+				return nil, false, err
+			}
+			addIDs(schedIDs)
+			var tmplIDs []int64
+			if err := s.db.Table("schedule_templates st").
+				Joins("JOIN teachers t ON t.id = st.teacher_id").
+				Where("t.user_id = ? AND st.is_active = true", actorID).
+				Distinct("st.class_id").
+				Pluck("st.class_id", &tmplIDs).Error; err != nil {
+				return nil, false, err
+			}
+			addIDs(tmplIDs)
+		case models.RoleSiswa, models.RoleSiswaInti:
+			student, err := s.students.FindByUserID(actorID)
+			if err == nil && student.ClassID != nil {
+				addIDs([]int64{*student.ClassID})
+			}
+		}
+	}
+	return ids, false, nil
+}
+
+func (s *ClassService) rosterVisibility(actorID int64, actorRoles []string, class *models.Class) (fullRoster bool, studentRoster bool) {
+	for _, r := range actorRoles {
+		if r == models.RoleAdmin || r == models.RoleWakaKurikulum || r == models.RoleWakaKesiswaan {
+			return true, false
+		}
+		if r == models.RoleWaliKelas && class.WaliKelasUserID != nil && *class.WaliKelasUserID == actorID {
+			return true, false
+		}
+	}
+	for _, r := range actorRoles {
+		if r == models.RoleSiswa || r == models.RoleSiswaInti {
+			student, err := s.students.FindByUserID(actorID)
+			if err == nil && student.ClassID != nil && *student.ClassID == class.ID {
+				return false, true
+			}
+		}
+	}
+	return false, false
 }
 
 func isValidGradeLevel(level int16) bool {
@@ -391,10 +468,10 @@ func toClassResponse(class *models.Class, studentCount int64, students []dto.Cla
 	var yearSummary *dto.ClassAcademicYearSummary
 	if class.AcademicYear != nil && class.AcademicYear.ID > 0 {
 		yearSummary = &dto.ClassAcademicYearSummary{
-			ID:             class.AcademicYear.ID,
-			Name:           class.AcademicYear.Name,
-			ActiveSemester: class.AcademicYear.ActiveSemester,
-			IsActive:       class.AcademicYear.IsActive,
+			ID:       class.AcademicYear.ID,
+			Name:     class.AcademicYear.Name,
+			Semester: class.AcademicYear.Semester,
+			IsActive: class.AcademicYear.IsActive,
 		}
 	}
 	var waliSummary *dto.ClassWaliKelasSummary

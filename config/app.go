@@ -38,9 +38,9 @@ func Init() {
 	LoginAttemptWindow = envDurationDefault("LOGIN_ATTEMPT_WINDOW", 15*time.Minute)
 	AccountLockDuration = envDurationDefault("ACCOUNT_LOCK_DURATION", 15*time.Minute)
 
-	OTPLength = envIntDefault("OTP_LENGTH", 6)
+	OTPLength = envIntDefault("OTP_LENGTH", 8)
 	if OTPLength < 4 || OTPLength > 10 {
-		OTPLength = 6
+		OTPLength = 8
 	}
 	OTPTTL = envDurationDefault("OTP_TTL", 5*time.Minute)
 	OTPResendCooldown = envDurationDefault("OTP_RESEND_COOLDOWN", 60*time.Second)

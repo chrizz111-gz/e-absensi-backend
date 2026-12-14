@@ -5,26 +5,25 @@ import "time"
 // User merepresentasikan satu akun login. Role tidak disimpan di sini melainkan
 // di pivot user_roles (multi-role / union, tanpa role aktif per sesi).
 //
-// Catatan kolom:
+// Catatan kolom (disesuaikan dengan migrasi Revisi 6):
 //   - Email disimpan lowercase (ditegakkan trigger fn_users_normalize) dan unik
 //     case-insensitive melalui index uq_users_email_lower.
-//   - PasswordHash & GoogleID boleh kosong untuk akun staf yang dibuat Admin;
-//     kredensial diatur lewat alur akun masing-masing.
-//   - ArchivedAt hanya boleh terisi saat IsActive=false dan wajib dikosongkan
-//     saat akun diaktifkan kembali (ck_users_archived_state).
-//   - ID memakai GENERATED ALWAYS AS IDENTITY sehingga tidak boleh diisi manual.
+//   - NISN tidak lagi disimpan di tabel users (berada eksklusif di tabel students).
+//   - deactivation_reason, deactivated_at, archived, dan archived_at dikelola
+//     konsisten sesuai constraint ck_users_status_consistency & ck_users_archived_state.
 type User struct {
 	ID                  int64      `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
 	Name                string     `gorm:"column:name;size:150;not null" json:"name"`
 	Email               string     `gorm:"column:email;size:255;not null" json:"email"`
 	Username            *string    `gorm:"column:username;size:50" json:"username,omitempty"`
 	PasswordHash        *string    `gorm:"column:password_hash;size:255" json:"-"`
-	NISN                *string    `gorm:"column:nisn;size:10" json:"nisn,omitempty"`
+	NISN                *string    `gorm:"-" json:"nisn,omitempty"`
 	GoogleID            *string    `gorm:"column:google_id;size:255" json:"-"`
 	AvatarURL           *string    `gorm:"column:avatar_url;size:500" json:"avatar_url,omitempty"`
 	IsActive            bool       `gorm:"column:is_active;not null;default:true" json:"is_active"`
-	InactiveReason      *string    `gorm:"column:inactive_reason;size:20" json:"inactive_reason,omitempty"`
+	InactiveReason      *string    `gorm:"column:deactivation_reason;size:20" json:"inactive_reason,omitempty"`
 	DeactivatedAt       *time.Time `gorm:"column:deactivated_at" json:"deactivated_at,omitempty"`
+	Archived            bool       `gorm:"column:archived;not null;default:false" json:"archived"`
 	ArchivedAt          *time.Time `gorm:"column:archived_at" json:"archived_at,omitempty"`
 	FailedLoginAttempts int16      `gorm:"column:failed_login_attempts;not null;default:0" json:"-"`
 	FailedLoginAt       *time.Time `gorm:"column:failed_login_at" json:"-"`

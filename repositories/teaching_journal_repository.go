@@ -24,16 +24,19 @@ type JournalListParams struct {
 	DenyAll   bool
 }
 
-// ScheduleWithJournalRow adalah hasil LEFT JOIN schedules -> teaching_journals.
+// ScheduleWithJournalRow adalah hasil LEFT JOIN schedules -> teaching_journals
+// beserta informasi Guru Pengganti aktif (bila ada) untuk label rekap F7.2/F7.3.
 type ScheduleWithJournalRow struct {
-	Schedule models.Schedule
-	Journal  *models.TeachingJournal
+	Schedule          models.Schedule
+	Journal           *models.TeachingJournal
+	SubstituteTeacher *models.Teacher
 }
 
 // JournalReminderInserted mewakili satu baris pengingat jurnal yang baru dicatat (F7.5).
 type JournalReminderInserted struct {
-	ID         int64
-	ScheduleID int64
+	ID              int64
+	ScheduleID      int64
+	TargetTeacherID int64
 }
 
 // TeachingJournalRepository mengelola query tabel teaching_journals dan
@@ -59,6 +62,8 @@ func (r *TeachingJournalRepository) FindByID(id int64) (*models.TeachingJournal,
 		Preload("Schedule.Class").
 		Preload("Schedule.Subject").
 		Preload("Schedule.Teacher.User").
+		Preload("FilledByTeacher.User").
+		Preload("CorrectedByUser").
 		First(&rec, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
@@ -89,6 +94,8 @@ func (r *TeachingJournalRepository) FindByScheduleID(scheduleID int64) (*models.
 		Preload("Schedule.Class").
 		Preload("Schedule.Subject").
 		Preload("Schedule.Teacher.User").
+		Preload("FilledByTeacher.User").
+		Preload("CorrectedByUser").
 		Where("schedule_id = ?", scheduleID).
 		First(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -115,20 +122,37 @@ func (r *TeachingJournalRepository) Update(id int64, expectedUpdatedAt time.Time
 
 func (r *TeachingJournalRepository) applyScheduleJournalFilters(db *gorm.DB, params JournalListParams) *gorm.DB {
 	query := db.Model(&models.Schedule{}).
-		Joins("LEFT JOIN teaching_journals tj ON tj.schedule_id = schedules.id")
+		Joins("LEFT JOIN teaching_journals tj ON tj.schedule_id = schedules.id").
+		Where("schedules.type = ?", models.ScheduleTypeLesson).
+		Where(`NOT EXISTS (
+			SELECT 1 FROM school_holidays sh
+			WHERE sh.date = schedules.date AND sh.is_active = true
+		)`)
 
 	if params.DenyAll {
 		return query.Where("1 = 0")
 	}
 
 	if !params.DateFrom.IsZero() {
-		query = query.Where("schedules.schedule_date >= ?", params.DateFrom.Format("2006-01-02"))
+		query = query.Where("schedules.date >= ?", params.DateFrom.Format("2006-01-02"))
 	}
 	if !params.DateTo.IsZero() {
-		query = query.Where("schedules.schedule_date <= ?", params.DateTo.Format("2006-01-02"))
+		query = query.Where("schedules.date <= ?", params.DateTo.Format("2006-01-02"))
 	}
 	if params.TeacherID != nil {
-		query = query.Where("schedules.teacher_id = ?", *params.TeacherID)
+		query = query.Where(`(
+			schedules.teacher_id = ?
+			OR EXISTS (
+				SELECT 1 FROM teacher_attendances ta
+				WHERE ta.schedule_id = schedules.id
+				  AND ta.status = ?
+				  AND ta.confirmed_teacher_id = ?
+			)
+		)`,
+			*params.TeacherID,
+			models.TeacherAttendanceStatusGuruPengganti,
+			*params.TeacherID,
+		)
 	}
 	if params.ClassID != nil {
 		query = query.Where("schedules.class_id = ?", *params.ClassID)
@@ -176,7 +200,7 @@ func (r *TeachingJournalRepository) ListSchedulesWithJournals(params JournalList
 		Preload("Class").
 		Preload("Subject").
 		Preload("Teacher.User").
-		Order("schedules.schedule_date DESC, schedules.start_time ASC, schedules.id ASC").
+		Order("schedules.date DESC, schedules.start_time ASC, schedules.id ASC").
 		Offset(offset).
 		Limit(params.Limit).
 		Find(&schedules).Error
@@ -200,7 +224,7 @@ func (r *TeachingJournalRepository) ListAllSchedulesWithJournalsForExport(params
 		Preload("Class").
 		Preload("Subject").
 		Preload("Teacher.User").
-		Order("schedules.schedule_date ASC, schedules.start_time ASC, schedules.id ASC").
+		Order("schedules.date ASC, schedules.start_time ASC, schedules.id ASC").
 		Find(&schedules).Error
 	if err != nil {
 		return nil, err
@@ -235,6 +259,25 @@ func (r *TeachingJournalRepository) attachJournalsToSchedules(schedules []models
 			rows[i].Journal = j
 		}
 	}
+
+	var attendances []models.TeacherAttendance
+	if err := r.db.
+		Preload("ConfirmedTeacher.User").
+		Where("schedule_id IN ? AND status = ?", scheduleIDs, models.TeacherAttendanceStatusGuruPengganti).
+		Find(&attendances).Error; err != nil {
+		return nil, err
+	}
+	substituteBySchedule := make(map[int64]*models.Teacher, len(attendances))
+	for i := range attendances {
+		if attendances[i].ConfirmedTeacher != nil {
+			substituteBySchedule[attendances[i].ScheduleID] = attendances[i].ConfirmedTeacher
+		}
+	}
+	for i := range rows {
+		if teacher, ok := substituteBySchedule[rows[i].Schedule.ID]; ok {
+			rows[i].SubstituteTeacher = teacher
+		}
+	}
 	return rows, nil
 }
 
@@ -244,17 +287,28 @@ func (r *TeachingJournalRepository) attachJournalsToSchedules(schedules []models
 func (r *TeachingJournalRepository) InsertRemindersForExpiredSchedules(todayDate, nowTime string) ([]JournalReminderInserted, error) {
 	var inserted []JournalReminderInserted
 	err := r.db.Raw(`
-		INSERT INTO journal_reminder_logs (schedule_id)
-		SELECT s.id
+		INSERT INTO journal_reminder_logs (schedule_id, target_teacher_id)
+		SELECT s.id,
+		       CASE
+		           WHEN ta.status = 'guru_pengganti' AND ta.confirmed_teacher_id IS NOT NULL
+		               THEN ta.confirmed_teacher_id
+		           ELSE s.teacher_id
+		       END
 		FROM schedules s
 		LEFT JOIN teaching_journals tj ON tj.schedule_id = s.id
 		LEFT JOIN journal_reminder_logs jrl ON jrl.schedule_id = s.id
+		LEFT JOIN teacher_attendances ta ON ta.schedule_id = s.id
 		WHERE tj.id IS NULL
 		  AND jrl.id IS NULL
-		  AND s.schedule_date = ?::date
+		  AND s.type = 'pelajaran'
+		  AND s.date = ?::date
 		  AND s.end_time < ?::time
+		  AND NOT EXISTS (
+		      SELECT 1 FROM school_holidays sh
+		      WHERE sh.date = s.date AND sh.is_active = true
+		  )
 		ON CONFLICT (schedule_id) DO NOTHING
-		RETURNING id, schedule_id
+		RETURNING id, schedule_id, target_teacher_id
 	`, todayDate, nowTime).Scan(&inserted).Error
 	if err != nil {
 		return nil, err

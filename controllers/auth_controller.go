@@ -128,6 +128,22 @@ func (h *AuthController) LogoutAll(c *gin.Context) {
 	utils.SuccessResponse(c, http.StatusOK, utils.CodeLogoutSuccess, "Semua sesi berhasil dihentikan", gin.H{"revoked_sessions": revoked})
 }
 
+// Me menangani GET /api/v1/auth/me (F1.7 - profil + seluruh role + ringkasan siswa).
+func (h *AuthController) Me(c *gin.Context) {
+	userID, ok := middlewares.CurrentUserID(c)
+	if !ok {
+		c.Error(utils.ErrUnauthorized)
+		return
+	}
+
+	resp, err := h.auth.Me(c.Request.Context(), userID)
+	if err != nil {
+		c.Error(err)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, utils.CodeSuccess, "Profil pengguna berhasil dimuat", resp)
+}
+
 // clientMeta membangun informasi device dari request.
 func clientMeta(c *gin.Context, deviceInfo string) services.ClientMeta {
 	return services.ClientMeta{

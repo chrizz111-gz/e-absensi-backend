@@ -83,10 +83,15 @@ func (r *UserRepository) FindByIdentifier(identifier string) (*models.User, erro
 	return &user, nil
 }
 
-// FindByNISN mencari user berdasarkan NISN.
+// FindByNISN mencari user berdasarkan NISN pada tabel students.
 func (r *UserRepository) FindByNISN(nisn string) (*models.User, error) {
 	var user models.User
-	if err := r.db.Where("nisn = ?", strings.TrimSpace(nisn)).First(&user).Error; err != nil {
+	err := r.db.Model(&models.User{}).
+		Select("users.*").
+		Joins("JOIN students ON students.user_id = users.id").
+		Where("students.nisn = ?", strings.TrimSpace(nisn)).
+		First(&user).Error
+	if err != nil {
 		return nil, translate(err)
 	}
 	return &user, nil
@@ -110,10 +115,10 @@ func (r *UserRepository) ExistsByEmail(email string) (bool, error) {
 	return count > 0, err
 }
 
-// ExistsByNISN memeriksa keunikan NISN.
+// ExistsByNISN memeriksa keunikan NISN pada tabel students.
 func (r *UserRepository) ExistsByNISN(nisn string) (bool, error) {
 	var count int64
-	err := r.db.Model(&models.User{}).
+	err := r.db.Table("students").
 		Where("nisn = ?", strings.TrimSpace(nisn)).
 		Count(&count).Error
 	return count > 0, err
@@ -184,16 +189,17 @@ func (r *UserRepository) LinkGoogleIdentity(userID int64, googleID, avatarURL st
 // partial dan wildcard %/_ di-escape sebagai teks literal.
 func (r *UserRepository) List(params UserListParams) ([]models.User, int64, error) {
 	applyFilters := func(db *gorm.DB) *gorm.DB {
-		query := db.Model(&models.User{})
+		query := db.Model(&models.User{}).
+			Joins("LEFT JOIN students st ON st.user_id = users.id")
 
 		if !params.IncludeArchived {
-			query = query.Where("users.archived_at IS NULL")
+			query = query.Where("users.archived = false AND users.archived_at IS NULL")
 		}
 
 		if q := strings.TrimSpace(params.Q); q != "" {
 			like := "%" + utils.EscapeLike(q) + "%"
 			query = query.Where(
-				`(users.name ILIKE ? ESCAPE '\' OR users.email ILIKE ? ESCAPE '\' OR COALESCE(users.nisn, '') ILIKE ? ESCAPE '\')`,
+				`(users.name ILIKE ? ESCAPE '\' OR users.email ILIKE ? ESCAPE '\' OR COALESCE(st.nisn, '') ILIKE ? ESCAPE '\')`,
 				like, like, like,
 			)
 		}
@@ -228,6 +234,7 @@ func (r *UserRepository) List(params UserListParams) ([]models.User, int64, erro
 	var users []models.User
 	offset := (params.Page - 1) * params.Limit
 	err := applyFilters(r.db).
+		Select("users.*").
 		Order("users.name ASC, users.id ASC").
 		Offset(offset).
 		Limit(params.Limit).
