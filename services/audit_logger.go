@@ -140,6 +140,12 @@ const (
 	ActionAcademicYearMigrated     = "ACADEMIC_YEAR_MIGRATED"
 	ActionStudentDeactivatedNoCls  = "STUDENT_DEACTIVATED_NO_CLASS"
 	ActionStudentArchived          = "STUDENT_ARCHIVED"
+
+	// Epic 11 & 12
+	ActionReportExportRequested = "REPORT_EXPORT_REQUESTED"
+	ActionReportExportCompleted = "REPORT_EXPORT_COMPLETED"
+	ActionReportExportFailed    = "REPORT_EXPORT_FAILED"
+	ActionNotificationBatchSent = "NOTIFICATION_BATCH_SENT"
 )
 
 // AuditEvent adalah satu baris log aktivitas yang ditulis di transaksi yang

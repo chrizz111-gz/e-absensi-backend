@@ -101,7 +101,13 @@ type ScheduleService struct {
 	usage      ScheduleUsageChecker
 	imports    *scheduleImportStore
 	audit      AuditLogger
+	notifier   *NotificationService
 	now        func() time.Time
+}
+
+// SetNotifier menyambungkan NotificationService (Epic 12).
+func (s *ScheduleService) SetNotifier(n *NotificationService) {
+	s.notifier = n
 }
 
 // NewScheduleService membuat ScheduleService baru.

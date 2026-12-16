@@ -113,6 +113,17 @@ const (
 	PermissionClassMemberView   = "class_member.view"
 	PermissionSiswaIntiAssign   = "siswa_inti.assign"
 
+	// Epic 11 - Attendance & Journal Reporting
+	PermissionReportViewAll       = "report.view_all"
+	PermissionReportViewKesiswaan = "report.view_kesiswaan"
+	PermissionReportViewSelf      = "report.view_self"
+	PermissionReportViewClass     = "report.view_class"
+	PermissionReportExport        = "report.export"
+
+	// Epic 12 - Notification
+	PermissionNotificationView     = "notification.view"
+	PermissionNotificationMarkRead = "notification.mark_read"
+
 	// Epic 13 - Activity Logs
 	PermissionActivityLogView = "activity_log.view"
 )

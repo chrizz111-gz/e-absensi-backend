@@ -40,8 +40,14 @@ type StudentAttendanceService struct {
 	students           *repositories.StudentRepository
 	permissions        *repositories.PermissionRepository
 	audit              AuditLogger
+	notifier           *NotificationService
 	leaveListeners     []LeaveRequestActivitySyncListener
 	now                func() time.Time
+}
+
+// SetNotifier menyambungkan NotificationService (Epic 12).
+func (s *StudentAttendanceService) SetNotifier(n *NotificationService) {
+	s.notifier = n
 }
 
 // RegisterLeaveReviewListener mendaftarkan listener event review izin/sakit (Epic 8 F8.3).
@@ -1164,6 +1170,9 @@ func (s *StudentAttendanceService) reviewLeaveRequest(ctx context.Context, actor
 	if err != nil {
 		return nil, utils.ErrInternal
 	}
+	if s.notifier != nil {
+		s.notifier.NotifyLeaveReviewed(updated.ID, updated.Student.UserID, updated.Date.Format(dateFormatYYYYMMDD), updated.Type, decision)
+	}
 	resp := toLeaveRequestResponse(updated, false)
 	return &resp, nil
 }
@@ -1681,6 +1690,22 @@ func (s *StudentAttendanceService) recomputeStudentAlphaOnDateTx(
 				IdempotencyKey:    fmt.Sprintf("alpha_warning:%d:%d:%d", studentID, academicYearID, threshold),
 			}); err != nil {
 				return err
+			}
+			if s.notifier != nil {
+				var stInfo struct {
+					Name            string `gorm:"column:name"`
+					WaliKelasUserID *int64 `gorm:"column:wali_kelas_user_id"`
+					ClassID         *int64 `gorm:"column:class_id"`
+				}
+				_ = tx.Table("students s").
+					Select("u.name, c.wali_kelas_user_id, s.class_id").
+					Joins("JOIN users u ON u.id = s.user_id").
+					Joins("LEFT JOIN classes c ON c.id = s.class_id AND c.is_active = true").
+					Where("s.id = ?", studentID).
+					Scan(&stInfo).Error
+				if stInfo.ClassID != nil && stInfo.WaliKelasUserID != nil {
+					s.notifier.NotifyAlphaWarning(studentID, stInfo.Name, *stInfo.ClassID, *stInfo.WaliKelasUserID, academicYearID, int(threshold))
+				}
 			}
 		}
 	}

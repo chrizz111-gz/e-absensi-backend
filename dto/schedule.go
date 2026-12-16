@@ -345,6 +345,20 @@ type DeleteSchoolActivityResponse struct {
 	RevertedSchedules int64 `json:"reverted_schedules"`
 }
 
+// CreateSchoolActivityFromSchedulesRequest adalah payload POST /school-activities/from-schedules (F4.6 Jalur A).
+type CreateSchoolActivityFromSchedulesRequest struct {
+	ScheduleIDs []int64 `json:"schedule_ids" binding:"required,min=1"`
+	Name        string  `json:"name" binding:"required"`
+}
+
+// UpdateSchoolActivityRequest adalah payload PATCH /school-activities/{id} (F4.6).
+type UpdateSchoolActivityRequest struct {
+	Name      *string    `json:"name"`
+	StartTime *string    `json:"start_time"`
+	EndTime   *string    `json:"end_time"`
+	UpdatedAt *time.Time `json:"updated_at" binding:"required"`
+}
+
 // -----------------------------------------------------------------------------
 // Jadwal harian
 // -----------------------------------------------------------------------------

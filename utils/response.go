@@ -121,6 +121,14 @@ const (
 	CodeMigrationInProgress            = "MIGRATION_IN_PROGRESS"
 	CodeCooldownConfirmationRequired   = "COOLDOWN_CONFIRMATION_REQUIRED"
 
+	// Epic 11 & 12 - Reporting & Notification
+	CodeNotificationNotFound = "NOTIFICATION_NOT_FOUND"
+	CodeExportForbidden      = "EXPORT_FORBIDDEN"
+	CodeExportWebOnly        = "EXPORT_WEB_ONLY"
+	CodeExportNotFound       = "EXPORT_NOT_FOUND"
+	CodeExportFailed         = "EXPORT_FAILED"
+	CodeExportExpired        = "EXPORT_EXPIRED"
+
 	CodeRegisterSuccess = "AUTH_REGISTER_SUCCESS"
 	CodeLoginSuccess    = "AUTH_LOGIN_SUCCESS"
 	CodeLogoutSuccess   = "AUTH_LOGOUT_SUCCESS"

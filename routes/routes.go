@@ -90,12 +90,30 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 	studentAttendanceService.RegisterLeaveReviewListener(activityAttendanceService)
 	activityAttendanceController := controllers.NewActivityAttendanceController(activityAttendanceService)
 
-	// Epic 9 (Homeroom Management), Epic 10 (Academic Year Migration), & Epic 13 (Activity Log)
+	// Epic 9 (Homeroom Management), Epic 10 (Academic Year Migration), Epic 11 (Reporting), Epic 12 (Notification), Epic 13 (Activity Log), Epic 14 (Dashboard)
+	notificationService := services.NewNotificationService(db, auditLogger)
+	notificationController := controllers.NewNotificationController(notificationService)
+
+	scheduleService.SetNotifier(notificationService)
+	scheduleService.StartNationalHolidaySyncWorker(context.Background(), 24*time.Hour)
+	studentAttendanceService.SetNotifier(notificationService)
+	teachingJournalService.SetNotifier(notificationService)
+
 	homeroomService := services.NewHomeroomService(db, auditLogger)
+	homeroomService.SetNotifier(notificationService)
 	homeroomController := controllers.NewHomeroomController(homeroomService)
+
 	academicYearMigrationService := services.NewAcademicYearMigrationService(db, auditLogger)
 	academicYearMigrationService.StartLifecycleWorker(context.Background(), time.Hour)
 	academicYearMigrationController := controllers.NewAcademicYearMigrationController(academicYearMigrationService)
+
+	reportingService := services.NewReportingService(db, auditLogger, notificationService)
+	reportingService.StartExportCleanupWorker(context.Background(), time.Hour)
+	reportingController := controllers.NewReportingController(reportingService)
+
+	dashboardService := services.NewDashboardService(db)
+	dashboardController := controllers.NewDashboardController(dashboardService)
+
 	activityLogController := controllers.NewActivityLogController(db)
 
 	// Static file serving untuk bukti foto/PDF izin, sakit, & surat tatib/dispensasi
@@ -456,6 +474,18 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				middlewares.RequirePermission(db, models.PermissionSchoolActivityManage),
 				scheduleController.CreateSchoolActivity,
 			)
+			schoolActivities.POST("/from-schedules",
+				middlewares.RequirePermission(db, models.PermissionSchoolActivityManage),
+				scheduleController.CreateSchoolActivityFromSchedules,
+			)
+			schoolActivities.PATCH("/:id",
+				middlewares.RequirePermission(db, models.PermissionSchoolActivityManage),
+				scheduleController.UpdateSchoolActivity,
+			)
+			schoolActivities.POST("/:id/revert",
+				middlewares.RequirePermission(db, models.PermissionSchoolActivityManage),
+				scheduleController.DeleteSchoolActivity,
+			)
 			schoolActivities.DELETE("/:id",
 				middlewares.RequirePermission(db, models.PermissionSchoolActivityManage),
 				scheduleController.DeleteSchoolActivity,
@@ -661,6 +691,80 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				academicYearMigrationController.GetHistory,
 			)
 		}
+
+		// Epic 11: Attendance & Journal Reporting + Async Export (F11.1-F11.4)
+		reports := apiV1.Group("/reports")
+		{
+			reports.GET("/summary",
+				middlewares.RequireAnyPermission(db,
+					models.PermissionReportViewAll,
+					models.PermissionReportViewKesiswaan,
+				),
+				reportingController.GetSummary,
+			)
+			reports.POST("/export",
+				middlewares.RequireAnyPermission(db,
+					models.PermissionReportViewAll,
+					models.PermissionReportViewKesiswaan,
+				),
+				middlewares.RequirePermission(db, models.PermissionReportExport),
+				reportingController.ExportSummary,
+			)
+			reports.GET("/export",
+				middlewares.RequirePermission(db, models.PermissionReportExport),
+				reportingController.ListExports,
+			)
+			reports.GET("/export/:job_id",
+				middlewares.RequirePermission(db, models.PermissionReportExport),
+				reportingController.GetExport,
+			)
+			reports.GET("/export/:job_id/download",
+				middlewares.RequirePermission(db, models.PermissionReportExport),
+				reportingController.DownloadExport,
+			)
+			reports.GET("/my-summary",
+				middlewares.RequirePermission(db, models.PermissionReportViewSelf),
+				reportingController.GetMySummary,
+			)
+			reports.POST("/my-summary/export",
+				middlewares.RequirePermission(db, models.PermissionReportViewSelf),
+				middlewares.RequirePermission(db, models.PermissionReportExport),
+				reportingController.ExportMySummary,
+			)
+			reports.GET("/class-summary",
+				middlewares.RequirePermission(db, models.PermissionReportViewClass),
+				reportingController.GetClassSummary,
+			)
+			reports.POST("/class-summary/export",
+				middlewares.RequirePermission(db, models.PermissionReportViewClass),
+				middlewares.RequirePermission(db, models.PermissionReportExport),
+				reportingController.ExportClassSummary,
+			)
+		}
+
+		// Epic 12: In-App Notifications (F12.1)
+		notifications := apiV1.Group("/notifications")
+		{
+			notifications.GET("",
+				middlewares.RequirePermission(db, models.PermissionNotificationView),
+				notificationController.List,
+			)
+			notifications.GET("/unread-count",
+				middlewares.RequirePermission(db, models.PermissionNotificationView),
+				notificationController.UnreadCount,
+			)
+			notifications.PATCH("/read-all",
+				middlewares.RequirePermission(db, models.PermissionNotificationMarkRead),
+				notificationController.MarkAllRead,
+			)
+			notifications.PATCH("/:id/read",
+				middlewares.RequirePermission(db, models.PermissionNotificationMarkRead),
+				notificationController.MarkRead,
+			)
+		}
+
+		// Epic 14: Dashboard Summary
+		apiV1.GET("/dashboard/summary", dashboardController.GetSummary)
 
 		// Epic 13: Audit / Activity Logs
 		activityLogs := apiV1.Group("/activity-logs")

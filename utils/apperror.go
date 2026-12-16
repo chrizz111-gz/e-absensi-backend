@@ -203,4 +203,12 @@ var (
 	ErrInvalidDateRange             = NewAppError(http.StatusUnprocessableEntity, CodeInvalidDateRange, "Rentang tanggal tidak valid")
 	ErrMigrationInProgress          = NewAppError(http.StatusConflict, CodeMigrationInProgress, "Proses migrasi tahun ajaran sedang berjalan")
 	ErrCooldownConfirmationRequired = NewAppError(http.StatusUnprocessableEntity, CodeCooldownConfirmationRequired, "Migrasi terakhir baru dijalankan kurang dari 30 hari lalu; konfirmasi cooldown diperlukan")
+
+	// Epic 11 & 12
+	ErrNotificationNotFound = NewAppError(http.StatusNotFound, CodeNotificationNotFound, "Notifikasi tidak ditemukan")
+	ErrExportForbidden      = NewAppError(http.StatusForbidden, CodeExportForbidden, "Anda tidak berhak mengakses export job ini")
+	ErrExportWebOnly        = NewAppError(http.StatusForbidden, CodeExportWebOnly, "Hasil export lintas sekolah hanya dapat diunduh melalui Web/Desktop")
+	ErrExportNotFound       = NewAppError(http.StatusNotFound, CodeExportNotFound, "Export job tidak ditemukan")
+	ErrExportFailed         = NewAppError(http.StatusConflict, CodeExportFailed, "Proses export gagal")
+	ErrExportExpired        = NewAppError(http.StatusGone, CodeExportExpired, "Link unduh export telah kedaluwarsa (> 24 jam)")
 )

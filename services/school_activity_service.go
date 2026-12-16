@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"e-absensi-backend/dto"
 	"e-absensi-backend/models"
@@ -161,6 +163,9 @@ func (s *ScheduleService) CreateSchoolActivity(ctx context.Context, actorID int6
 	if err != nil {
 		return nil, utils.ErrInternal
 	}
+	if s.notifier != nil {
+		s.notifier.NotifySchoolActivity(activityID, date.Format(dateFormatYYYYMMDD), name, classIDs, false)
+	}
 	return &dto.CreateSchoolActivityResponse{
 		Activity:           toSchoolActivityResponse(item),
 		ConvertedSchedules: converted,
@@ -216,7 +221,224 @@ func (s *ScheduleService) DeleteSchoolActivity(ctx context.Context, actorID, id 
 		}
 		return nil, utils.ErrInternal
 	}
+	if s.notifier != nil {
+		var act models.SchoolActivity
+		var cIDs []int64
+		if err := s.db.First(&act, "id = ?", id).Error; err == nil {
+			_ = s.db.Table("school_activity_classes").Where("school_activity_id = ?", id).Pluck("class_id", &cIDs).Error
+			s.notifier.NotifySchoolActivity(id, act.Date.Format(dateFormatYYYYMMDD), act.Name, cIDs, true)
+		}
+	}
 	return &dto.DeleteSchoolActivityResponse{ID: id, RevertedSchedules: reverted}, nil
+}
+
+// CreateSchoolActivityFromSchedules membuat kegiatan sekolah dari daftar jadwal pelajaran (F4.6 Jalur A).
+func (s *ScheduleService) CreateSchoolActivityFromSchedules(ctx context.Context, actorID int64, req dto.CreateSchoolActivityFromSchedulesRequest) (*dto.CreateSchoolActivityResponse, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return nil, validationError("name", utils.FieldRequired, "name wajib diisi")
+	}
+	if len(req.ScheduleIDs) == 0 {
+		return nil, validationError("schedule_ids", utils.FieldRequired, "schedule_ids wajib diisi")
+	}
+
+	now := s.now()
+	createdBy := actorID
+	var activityID int64
+	var converted int64
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txActivities := s.activities.WithTx(tx)
+		txSchedules := s.schedules.WithTx(tx)
+
+		var schedules []models.Schedule
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id IN ?", req.ScheduleIDs).
+			Order("start_time ASC, id ASC").
+			Find(&schedules).Error; err != nil {
+			return utils.ErrInternal
+		}
+		if len(schedules) != len(req.ScheduleIDs) {
+			return utils.ErrScheduleNotFound
+		}
+
+		date := schedules[0].ScheduleDate
+		minStart := schedules[0].StartTime
+		maxEnd := schedules[0].EndTime
+		classSet := make(map[int64]bool)
+		classIDs := make([]int64, 0, len(schedules))
+
+		for _, sc := range schedules {
+			if sc.ScheduleType != models.ScheduleTypeLesson {
+				return utils.ErrScheduleAlreadyActivity
+			}
+			if sc.ScheduleDate.Format(dateFormatYYYYMMDD) != date.Format(dateFormatYYYYMMDD) {
+				return validationError("schedule_ids", utils.FieldInvalidDate, "Semua jadwal yang dikonversi harus berada pada tanggal yang sama")
+			}
+			inUse, err := txSchedules.HasAnyDependentRecords(sc.ID)
+			if err != nil {
+				return err
+			}
+			if inUse {
+				return utils.ErrScheduleInUse
+			}
+			if sc.StartTime < minStart {
+				minStart = sc.StartTime
+			}
+			if sc.EndTime > maxEnd {
+				maxEnd = sc.EndTime
+			}
+			if !classSet[sc.ClassID] {
+				classSet[sc.ClassID] = true
+				classIDs = append(classIDs, sc.ClassID)
+			}
+		}
+
+		activity := models.SchoolActivity{
+			Date:      date,
+			Name:      name,
+			StartTime: minStart,
+			EndTime:   maxEnd,
+			CreatedBy: &createdBy,
+			UpdatedAt: now,
+		}
+		if err := txActivities.Create(&activity, classIDs); err != nil {
+			return err
+		}
+		activityID = activity.ID
+
+		var convertErr error
+		converted, convertErr = txSchedules.ConvertSchedulesToActivity(req.ScheduleIDs, activity.ID)
+		if convertErr != nil {
+			return convertErr
+		}
+
+		snap, _ := marshalAuditSnapshot(map[string]interface{}{
+			"activity":            activity,
+			"class_ids":           classIDs,
+			"converted_schedules": converted,
+		})
+		return s.audit.LogTx(ctx, tx, AuditEvent{
+			ActorID:    actorID,
+			TargetType: TargetTypeSchoolActivity,
+			TargetID:   activity.ID,
+			Action:     ActionSchoolActivityCreated,
+			Snapshot:   snap,
+		})
+	})
+	if err != nil {
+		if appErr := asAppError(err); appErr != nil {
+			return nil, appErr
+		}
+		return nil, utils.ErrInternal
+	}
+
+	item, err := s.activities.FindByID(activityID)
+	if err != nil {
+		return nil, utils.ErrInternal
+	}
+	if s.notifier != nil {
+		cIDs := make([]int64, 0, len(item.Classes))
+		for _, cl := range item.Classes {
+			cIDs = append(cIDs, cl.ID)
+		}
+		s.notifier.NotifySchoolActivity(activityID, item.Date.Format(dateFormatYYYYMMDD), item.Name, cIDs, false)
+	}
+	return &dto.CreateSchoolActivityResponse{
+		Activity:           toSchoolActivityResponse(item),
+		ConvertedSchedules: converted,
+	}, nil
+}
+
+// UpdateSchoolActivity memperbarui metadata kegiatan sekolah dengan optimistic locking (F4.6).
+func (s *ScheduleService) UpdateSchoolActivity(ctx context.Context, actorID, id int64, req dto.UpdateSchoolActivityRequest) (*dto.SchoolActivityResponse, error) {
+	if req.UpdatedAt == nil {
+		return nil, validationError("updated_at", utils.FieldRequired, "updated_at wajib diisi")
+	}
+	now := s.now()
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txActivities := s.activities.WithTx(tx)
+		locked, err := txActivities.FindByIDForUpdate(id)
+		if err != nil {
+			if errors.Is(err, repositories.ErrNotFound) {
+				return utils.ErrSchoolActivityNotFound
+			}
+			return utils.ErrInternal
+		}
+		if !sameTimestamp(*req.UpdatedAt, locked.UpdatedAt) {
+			return utils.ErrStaleData
+		}
+
+		newName := locked.Name
+		if req.Name != nil {
+			trimmed := strings.TrimSpace(*req.Name)
+			if trimmed == "" {
+				return validationError("name", utils.FieldRequired, "name tidak boleh kosong")
+			}
+			newName = trimmed
+		}
+		newStart := locked.StartTime
+		if req.StartTime != nil {
+			t, ok := normalizeTimeHHMM(*req.StartTime)
+			if !ok {
+				return validationError("start_time", utils.FieldInvalidTime, "start_time harus berformat HH:MM")
+			}
+			newStart = t
+		}
+		newEnd := locked.EndTime
+		if req.EndTime != nil {
+			t, ok := normalizeTimeHHMM(*req.EndTime)
+			if !ok {
+				return validationError("end_time", utils.FieldInvalidTime, "end_time harus berformat HH:MM")
+			}
+			newEnd = t
+		}
+		if newStart >= newEnd {
+			return validationError("end_time", utils.FieldInvalidTimeRange, "start_time harus lebih awal dari end_time")
+		}
+
+		res := tx.Model(&models.SchoolActivity{}).
+			Where("id = ? AND updated_at = ?", id, locked.UpdatedAt).
+			Updates(map[string]interface{}{
+				"name":       newName,
+				"start_time": newStart,
+				"end_time":   newEnd,
+				"updated_at": now,
+			})
+		if res.Error != nil {
+			return utils.ErrInternal
+		}
+		if res.RowsAffected == 0 {
+			return utils.ErrStaleData
+		}
+		return nil
+	})
+	if err != nil {
+		if appErr := asAppError(err); appErr != nil {
+			return nil, appErr
+		}
+		return nil, utils.ErrInternal
+	}
+	return s.GetSchoolActivity(ctx, id)
+}
+
+// StartNationalHolidaySyncWorker menjalankan worker berkala F4.7 untuk sinkronisasi kalender libur nasional.
+func (s *ScheduleService) StartNationalHolidaySyncWorker(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = 24 * time.Hour
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_, _ = s.SyncNationalHolidays(ctx, 0, dto.SyncNationalHolidaysRequest{})
+			}
+		}
+	}()
 }
 
 func (s *ScheduleService) resolveActivityClassIDs(ctx context.Context, requested []int64, allActive bool) ([]int64, error) {

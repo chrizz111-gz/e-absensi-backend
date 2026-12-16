@@ -85,3 +85,45 @@ func (h *ScheduleController) DeleteSchoolActivity(c *gin.Context) {
 	}
 	utils.SuccessResponse(c, http.StatusOK, utils.CodeSuccess, "Kegiatan sekolah berhasil dibatalkan", result)
 }
+
+// CreateSchoolActivityFromSchedules menangani POST /api/v1/school-activities/from-schedules.
+func (h *ScheduleController) CreateSchoolActivityFromSchedules(c *gin.Context) {
+	actorID, ok := currentActorID(c)
+	if !ok {
+		return
+	}
+	var req dto.CreateSchoolActivityFromSchedulesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(utils.NewValidationError(utils.FormatValidationErrors(err)))
+		return
+	}
+	result, err := h.schedules.CreateSchoolActivityFromSchedules(c.Request.Context(), actorID, req)
+	if err != nil {
+		c.Error(err)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusCreated, utils.CodeCreated, "Jadwal berhasil dikonversi menjadi kegiatan sekolah", result)
+}
+
+// UpdateSchoolActivity menangani PATCH /api/v1/school-activities/{id}.
+func (h *ScheduleController) UpdateSchoolActivity(c *gin.Context) {
+	actorID, ok := currentActorID(c)
+	if !ok {
+		return
+	}
+	id, ok := parseUserID(c)
+	if !ok {
+		return
+	}
+	var req dto.UpdateSchoolActivityRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(utils.NewValidationError(utils.FormatValidationErrors(err)))
+		return
+	}
+	result, err := h.schedules.UpdateSchoolActivity(c.Request.Context(), actorID, id, req)
+	if err != nil {
+		c.Error(err)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, utils.CodeSuccess, "Kegiatan sekolah berhasil diperbarui", result)
+}

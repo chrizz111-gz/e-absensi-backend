@@ -30,7 +30,13 @@ type HomeroomService struct {
 	users    *repositories.UserRepository
 	roles    *repositories.RoleRepository
 	audit    AuditLogger
+	notifier *NotificationService
 	now      func() time.Time
+}
+
+// SetNotifier menyambungkan NotificationService (Epic 12).
+func (s *HomeroomService) SetNotifier(n *NotificationService) {
+	s.notifier = n
 }
 
 // NewHomeroomService membuat instance HomeroomService.
@@ -356,6 +362,12 @@ func (s *HomeroomService) InviteStudent(ctx context.Context, actorID, classID in
 		return nil, utils.ErrInternal
 	}
 
+	if s.notifier != nil {
+		if cls, err := s.classes.FindByID(classID); err == nil {
+			s.notifier.NotifyHomeroomEvent(models.NotificationTypeClassInvite, classID, cls.Name, invited.ID, invited.UserID, "")
+		}
+	}
+
 	return &dto.ClassMemberItem{
 		StudentID: invited.ID,
 		UserID:    invited.UserID,
@@ -504,6 +516,14 @@ func (s *HomeroomService) AssignSiswaInti(ctx context.Context, actorID, classID 
 			return nil, utils.ErrSiswaIntiTaken
 		}
 		return nil, utils.ErrInternal
+	}
+
+	if s.notifier != nil && req.StudentID != nil {
+		if cls, err := s.classes.FindByID(classID); err == nil {
+			if st, err := s.students.FindByID(*req.StudentID); err == nil {
+				s.notifier.NotifyHomeroomEvent(models.NotificationTypeSiswaIntiAssigned, classID, cls.Name, st.ID, st.UserID, position)
+			}
+		}
 	}
 
 	return s.GetMembers(ctx, actorID, []string{models.RoleWaliKelas}, classID)

@@ -33,7 +33,13 @@ type TeachingJournalService struct {
 	holidays    *repositories.SchoolHolidayRepository
 	permissions *repositories.PermissionRepository
 	audit       AuditLogger
+	notifier    *NotificationService
 	now         func() time.Time
+}
+
+// SetNotifier menyambungkan NotificationService (Epic 12).
+func (s *TeachingJournalService) SetNotifier(n *NotificationService) {
+	s.notifier = n
 }
 
 // NewTeachingJournalService membuat instance TeachingJournalService.
@@ -105,6 +111,26 @@ func (s *TeachingJournalService) SyncExpiredUnfilledSchedules(ctx context.Contex
 				Snapshot:   snapshot,
 			}); err != nil {
 				return err
+			}
+			if s.notifier != nil {
+				var info struct {
+					ClassID     int64  `gorm:"column:class_id"`
+					SubjectID   int64  `gorm:"column:subject_id"`
+					TeacherID   int64  `gorm:"column:teacher_id"`
+					UserID      int64  `gorm:"column:user_id"`
+					SubjectName string `gorm:"column:subject_name"`
+					ClassName   string `gorm:"column:class_name"`
+				}
+				_ = tx.Table("schedules sc").
+					Select("sc.class_id, sc.subject_id, sc.teacher_id, t.user_id, sub.name AS subject_name, cl.name AS class_name").
+					Joins("JOIN teachers t ON t.id = ?", item.TargetTeacherID).
+					Joins("JOIN subjects sub ON sub.id = sc.subject_id").
+					Joins("JOIN classes cl ON cl.id = sc.class_id").
+					Where("sc.id = ?", item.ScheduleID).
+					Scan(&info).Error
+				if info.UserID > 0 {
+					s.notifier.NotifyJournalReminder(item.ScheduleID, info.ClassID, info.SubjectID, item.TargetTeacherID, info.UserID, item.TargetTeacherID != info.TeacherID, info.SubjectName, info.ClassName)
+				}
 			}
 		}
 		return nil
