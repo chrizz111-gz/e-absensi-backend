@@ -411,7 +411,7 @@ func normalizePageLimit(page, limit int) (int, int, error) {
 		page = 1
 	}
 	if limit < 1 {
-		limit = 20
+		limit = 25
 	}
 	if limit > 100 {
 		return 0, 0, validationError("limit", utils.FieldInvalidLimit, "limit maksimal 100")

@@ -50,7 +50,7 @@ func (s *NotificationService) List(ctx context.Context, userID int64, page, perP
 		page = 1
 	}
 	if perPage < 1 || perPage > 100 {
-		perPage = 20
+		perPage = 25
 	}
 
 	q := s.db.WithContext(ctx).Model(&models.Notification{}).Where("user_id = ?", userID)

@@ -183,13 +183,13 @@ func (h *UserController) Delete(c *gin.Context) {
 	utils.SuccessResponse(c, http.StatusOK, utils.CodeSuccess, "Akun berhasil dihapus", nil)
 }
 
-// parseUserListFilter membaca query GET /users dengan default page=1, limit=20.
+// parseUserListFilter membaca query GET /users dengan default page=1, limit=25.
 func parseUserListFilter(c *gin.Context) (dto.UserListFilter, error) {
 	page, err := parsePositiveQueryInt(c, "page", 1)
 	if err != nil {
 		return dto.UserListFilter{}, err
 	}
-	limit, err := parsePositiveQueryInt(c, "limit", 20)
+	limit, err := parsePositiveQueryInt(c, "limit", 25)
 	if err != nil {
 		return dto.UserListFilter{}, err
 	}

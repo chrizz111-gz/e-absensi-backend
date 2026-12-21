@@ -61,6 +61,38 @@ func GoogleClientID() string {
 	return env("GOOGLE_CLIENT_ID", "")
 }
 
+// GoogleClientIDs mengembalikan seluruh OAuth Client ID Google yang diizinkan
+// (Web, Mobile Android/iOS, Desktop) dari env GOOGLE_CLIENT_ID, GOOGLE_CLIENT_IDS,
+// GOOGLE_CLIENT_ID_WEB, GOOGLE_CLIENT_ID_MOBILE, GOOGLE_CLIENT_ID_ANDROID,
+// GOOGLE_CLIENT_ID_IOS, dan GOOGLE_CLIENT_ID_DESKTOP.
+func GoogleClientIDs() []string {
+	keys := []string{
+		"GOOGLE_CLIENT_ID",
+		"GOOGLE_CLIENT_IDS",
+		"GOOGLE_CLIENT_ID_WEB",
+		"GOOGLE_CLIENT_ID_MOBILE",
+		"GOOGLE_CLIENT_ID_ANDROID",
+		"GOOGLE_CLIENT_ID_IOS",
+		"GOOGLE_CLIENT_ID_DESKTOP",
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, k := range keys {
+		raw := env(k, "")
+		if raw == "" {
+			continue
+		}
+		for _, part := range strings.Split(raw, ",") {
+			id := strings.TrimSpace(part)
+			if id != "" && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
 // CORSAllowedOrigins mengembalikan daftar origin yang diizinkan mengakses API.
 // Dibaca dari CORS_ALLOWED_ORIGINS (dipisah koma). Default: origin dev umum
 // untuk React (CRA :3000 dan Vite :5173).

@@ -361,7 +361,7 @@ func ListActivityLogs(ctx context.Context, db *gorm.DB, page, limit int, epicSou
 		page = 1
 	}
 	if limit < 1 || limit > 100 {
-		limit = 20
+		limit = 25
 	}
 	q := db.WithContext(ctx).Table("activity_logs")
 	if strings.TrimSpace(epicSource) != "" {

@@ -55,7 +55,7 @@ func (s *UserService) List(ctx context.Context, filter dto.UserListFilter) (*dto
 		filter.Page = 1
 	}
 	if filter.Limit < 1 {
-		filter.Limit = 20
+		filter.Limit = 25
 	}
 	if filter.Limit > 100 {
 		return nil, validationError("limit", utils.FieldInvalidLimit, "limit maksimal 100")

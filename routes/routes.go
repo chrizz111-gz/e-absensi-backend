@@ -35,8 +35,8 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 	}
 
 	var googleVerifier utils.GoogleVerifier
-	if clientID := config.GoogleClientID(); clientID != "" {
-		googleVerifier = utils.NewIDTokenVerifier(clientID)
+	if clientIDs := config.GoogleClientIDs(); len(clientIDs) > 0 {
+		googleVerifier = utils.NewMultiIDTokenVerifier(clientIDs)
 	}
 	authService := services.NewAuthService(db, googleVerifier)
 	authController := controllers.NewAuthController(authService)

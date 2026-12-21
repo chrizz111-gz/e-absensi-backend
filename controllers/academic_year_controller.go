@@ -142,7 +142,7 @@ func parsePageAndLimit(c *gin.Context) (int, int, bool) {
 		c.Error(err)
 		return 0, 0, false
 	}
-	limit, err := parsePositiveQueryInt(c, "limit", 20)
+	limit, err := parsePositiveQueryInt(c, "limit", 25)
 	if err != nil {
 		c.Error(err)
 		return 0, 0, false

@@ -29,7 +29,7 @@ func (h *NotificationController) List(c *gin.Context) {
 	page, _ := strconv.Atoi(strings.TrimSpace(c.DefaultQuery("page", "1")))
 	perPageRaw := strings.TrimSpace(c.Query("per_page"))
 	if perPageRaw == "" {
-		perPageRaw = strings.TrimSpace(c.DefaultQuery("limit", "20"))
+		perPageRaw = strings.TrimSpace(c.DefaultQuery("limit", "25"))
 	}
 	perPage, _ := strconv.Atoi(perPageRaw)
 	unreadOnly := strings.EqualFold(strings.TrimSpace(c.Query("unread_only")), "true")
