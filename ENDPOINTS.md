@@ -1296,26 +1296,26 @@ beserta 1 baris contoh.
 
 ## Epic 5 — Student Attendance
 
-Seluruh endpoint Epic 5 wajib memakai **Bearer access token** dan dilindungi middleware RBAC berbasis database. Input absensi siswa pada jadwal pelajaran (`F5.1`) bergantung pada konfirmasi kehadiran guru (`Epic 6 F6.2`), atau menggunakan jalur _fallback_ Wali Kelas (`F5.2`) setelah jam pelajaran berakhir bila guru tidak hadir.
+Seluruh endpoint Epic 5 wajib memakai **Bearer access token** dan dilindungi middleware RBAC berbasis database. Input absensi siswa pada jadwal pelajaran (`F5.1`) bergantung pada konfirmasi kehadiran guru (`Epic 6 F6.2`), atau menggunakan jalur *fallback* Wali Kelas (`F5.2`) setelah jam pelajaran berakhir bila guru tidak hadir.
 
 ### Matriks Permission & Endpoint Epic 5
 
-| Method | Path                                     | Permission                                                           | Role yang Diizinkan                                                              | Deskripsi                                                                  |
-| ------ | ---------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| GET    | `/api/v1/schedules/{id}/attendance-form` | `attendance.input` / `attendance.input_fallback` / `attendance.view` | `guru_mapel`, `wali_kelas`, `admin`, `waka_kurikulum`                            | Ambil form ceklis absensi siswa (+ pre-fill izin/sakit disetujui)          |
-| POST   | `/api/v1/schedules/{id}/attendances`     | `attendance.input` / `attendance.input_fallback`                     | `guru_mapel`, `wali_kelas`                                                       | Submit ceklis absensi siswa (`ceklis_guru` / `fallback_wali_kelas`)        |
-| PATCH  | `/api/v1/attendances/{id}`               | `attendance.update`                                                  | `admin`, `waka_kurikulum`, `wali_kelas`, `guru_mapel`                            | Ubah status absensi siswa (`manual_edit`, wajib `updated_at`)              |
-| GET    | `/api/v1/attendances`                    | `attendance.view`                                                    | Seluruh 7 role                                                                   | Daftar absensi siswa + ringkasan harian (di-scope per role)                |
-| GET    | `/api/v1/attendances/recap`              | `attendance.view`                                                    | Seluruh 7 role                                                                   | Rekap absensi per siswa + total hari Alpha & peringatan dini               |
-| GET    | `/api/v1/attendances/export`             | `attendance.export`                                                  | `admin`, `waka_kurikulum`, `waka_kesiswaan`, `wali_kelas`                        | Export rekap absensi siswa ke Excel (`.xlsx`)                              |
-| GET    | `/api/v1/attendances/alpha-warnings`     | `attendance.view`                                                    | `admin`, `waka_kurikulum`, `waka_kesiswaan`, `wali_kelas`, `siswa`, `siswa_inti` | Daftar log peringatan dini akumulasi Alpha (`3 / 5 / 9` hari)              |
-| POST   | `/api/v1/leave-requests`                 | `leave_request.submit`                                               | `siswa`, `siswa_inti`                                                            | Pengajuan izin/sakit hari ini sebelum pukul `09:00` WIB                    |
-| GET    | `/api/v1/leave-requests`                 | `attendance.view`                                                    | Seluruh 7 role                                                                   | Daftar pengajuan izin/sakit (dengan masking privasi untuk Guru/Siswa Inti) |
-| GET    | `/api/v1/leave-requests/class-today`     | `attendance.view`                                                    | `siswa_inti`, `guru_mapel`, `wali_kelas`, `admin`, `waka_*`                      | Widget status izin/sakit kelas hari ini (tanpa alasan/bukti pribadi)       |
-| PATCH  | `/api/v1/leave-requests/{id}/approve`    | `leave_request.review`                                               | `wali_kelas`                                                                     | Setujui izin/sakit → auto-fill `izin`/`sakit` ke seluruh mapel hari itu    |
-| PATCH  | `/api/v1/leave-requests/{id}/reject`     | `leave_request.review`                                               | `wali_kelas`                                                                     | Tolak izin/sakit → auto-fill `alpha` ke seluruh mapel hari itu             |
-| POST   | `/api/v1/permission-letters`             | `permission_letter.upload`                                           | `siswa_inti`                                                                     | Upload bukti surat `pulang_tatib` atau `dispensasi` teman sekelas          |
-| GET    | `/api/v1/permission-letters`             | `attendance.view`                                                    | Seluruh 7 role                                                                   | Daftar surat izin pulang tatib / dispensasi                                |
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/schedules/{id}/attendance-form` | `attendance.input` / `attendance.input_fallback` / `attendance.view` | `guru_mapel`, `wali_kelas`, `admin`, `waka_kurikulum` | Ambil form ceklis absensi siswa (+ pre-fill izin/sakit disetujui) |
+| POST | `/api/v1/schedules/{id}/attendances` | `attendance.input` / `attendance.input_fallback` | `guru_mapel`, `wali_kelas` | Submit ceklis absensi siswa (`ceklis_guru` / `fallback_wali_kelas`) |
+| PATCH | `/api/v1/attendances/{id}` | `attendance.update` | `admin`, `waka_kurikulum`, `wali_kelas`, `guru_mapel` | Ubah status absensi siswa (`manual_edit`, wajib `updated_at`) |
+| GET | `/api/v1/attendances` | `attendance.view` | Seluruh 7 role | Daftar absensi siswa + ringkasan harian (di-scope per role) |
+| GET | `/api/v1/attendances/recap` | `attendance.view` | Seluruh 7 role | Rekap absensi per siswa + total hari Alpha & peringatan dini |
+| GET | `/api/v1/attendances/export` | `attendance.export` | `admin`, `waka_kurikulum`, `waka_kesiswaan`, `wali_kelas` | Export rekap absensi siswa ke Excel (`.xlsx`) |
+| GET | `/api/v1/attendances/alpha-warnings` | `attendance.view` | `admin`, `waka_kurikulum`, `waka_kesiswaan`, `wali_kelas`, `siswa`, `siswa_inti` | Daftar log peringatan dini akumulasi Alpha (`3 / 5 / 9` hari) |
+| POST | `/api/v1/leave-requests` | `leave_request.submit` | `siswa`, `siswa_inti` | Pengajuan izin/sakit hari ini sebelum pukul `09:00` WIB |
+| GET | `/api/v1/leave-requests` | `attendance.view` | Seluruh 7 role | Daftar pengajuan izin/sakit (dengan masking privasi untuk Guru/Siswa Inti) |
+| GET | `/api/v1/leave-requests/class-today` | `attendance.view` | `siswa_inti`, `guru_mapel`, `wali_kelas`, `admin`, `waka_*` | Widget status izin/sakit kelas hari ini (tanpa alasan/bukti pribadi) |
+| PATCH | `/api/v1/leave-requests/{id}/approve` | `leave_request.review` | `wali_kelas` | Setujui izin/sakit → auto-fill `izin`/`sakit` ke seluruh mapel hari itu |
+| PATCH | `/api/v1/leave-requests/{id}/reject` | `leave_request.review` | `wali_kelas` | Tolak izin/sakit → auto-fill `alpha` ke seluruh mapel hari itu |
+| POST | `/api/v1/permission-letters` | `permission_letter.upload` | `siswa_inti` | Upload bukti surat `pulang_tatib` atau `dispensasi` teman sekelas |
+| GET | `/api/v1/permission-letters` | `attendance.view` | Seluruh 7 role | Daftar surat izin pulang tatib / dispensasi |
 
 ---
 
@@ -1325,16 +1325,16 @@ Kehadiran guru wajib dikonfirmasi per sesi jadwal pelajaran (`type = 'pelajaran'
 
 ### Matriks Permission & Endpoint Epic 6
 
-| Method | Path                                         | Permission                       | Role yang Diizinkan                                       | Deskripsi                                                                                             |
-| ------ | -------------------------------------------- | -------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| POST   | `/api/v1/teacher-attendance/qr/generate`     | `teacher_attendance.generate_qr` | `siswa_inti`, `wali_kelas`                                | Generate `qr_token` & `backup_code` 6 karakter (TTL 30 detik) untuk jadwal pelajaran aktif            |
-| POST   | `/api/v1/teacher-attendance/confirm`         | `teacher_attendance.confirm`     | `guru_mapel`                                              | Konfirmasi kehadiran via `qr_token` atau `backup_code` (otomatis deteksi `hadir` vs `guru_pengganti`) |
-| GET    | `/api/v1/teacher-attendance`                 | `teacher_attendance.view`        | `admin`, `waka_kurikulum`, `waka_kesiswaan`, `guru_mapel` | Daftar & statistik kehadiran guru (Guru Mapel di-scope miliknya)                                      |
-| GET    | `/api/v1/teacher-attendance/{id}`            | `teacher_attendance.view`        | `admin`, `waka_kurikulum`, `waka_kesiswaan`, `guru_mapel` | Detail satu kehadiran guru                                                                            |
-| PATCH  | `/api/v1/teacher-attendance/{id}/keterangan` | `teacher_attendance.annotate`    | `admin`, `waka_kurikulum`                                 | Tambah/ubah catatan keterangan kehadiran guru (wajib `updated_at`)                                    |
-| PATCH  | `/api/v1/teacher-attendance/{id}/correct`    | `teacher_attendance.annotate`    | `admin`, `waka_kurikulum`                                 | Koreksi status kehadiran guru (`koreksi_admin`, wajib `reason` & `updated_at`)                        |
-| PATCH  | `/api/v1/teacher-attendance/{id}/status`     | `teacher_attendance.annotate`    | `admin`, `waka_kurikulum`                                 | Alias dari `/correct`                                                                                 |
-| GET    | `/api/v1/teacher-attendance/export`          | `teacher_attendance.export`      | `admin`, `waka_kurikulum`                                 | Export laporan kehadiran guru ke Excel (`.xlsx`)                                                      |
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| POST | `/api/v1/teacher-attendance/qr/generate` | `teacher_attendance.generate_qr` | `siswa_inti`, `wali_kelas` | Generate `qr_token` & `backup_code` 6 karakter (TTL 30 detik) untuk jadwal pelajaran aktif |
+| POST | `/api/v1/teacher-attendance/confirm` | `teacher_attendance.confirm` | `guru_mapel` | Konfirmasi kehadiran via `qr_token` atau `backup_code` (otomatis deteksi `hadir` vs `guru_pengganti`) |
+| GET | `/api/v1/teacher-attendance` | `teacher_attendance.view` | `admin`, `waka_kurikulum`, `waka_kesiswaan`, `guru_mapel` | Daftar & statistik kehadiran guru (Guru Mapel di-scope miliknya) |
+| GET | `/api/v1/teacher-attendance/{id}` | `teacher_attendance.view` | `admin`, `waka_kurikulum`, `waka_kesiswaan`, `guru_mapel` | Detail satu kehadiran guru |
+| PATCH | `/api/v1/teacher-attendance/{id}/keterangan` | `teacher_attendance.annotate` | `admin`, `waka_kurikulum` | Tambah/ubah catatan keterangan kehadiran guru (wajib `updated_at`) |
+| PATCH | `/api/v1/teacher-attendance/{id}/correct` | `teacher_attendance.annotate` | `admin`, `waka_kurikulum` | Koreksi status kehadiran guru (`koreksi_admin`, wajib `reason` & `updated_at`) |
+| PATCH | `/api/v1/teacher-attendance/{id}/status` | `teacher_attendance.annotate` | `admin`, `waka_kurikulum` | Alias dari `/correct` |
+| GET | `/api/v1/teacher-attendance/export` | `teacher_attendance.export` | `admin`, `waka_kurikulum` | Export laporan kehadiran guru ke Excel (`.xlsx`) |
 
 ---
 
@@ -1344,14 +1344,14 @@ Jurnal mengajar disimpan **satu baris per jadwal** (`teaching_journals.schedule_
 
 ### Matriks Permission & Endpoint Epic 7
 
-| Method | Path                             | Permission                          | Role yang Diizinkan                                | Deskripsi                               |
-| ------ | -------------------------------- | ----------------------------------- | -------------------------------------------------- | --------------------------------------- |
-| POST   | `/api/v1/schedules/{id}/journal` | `journal.fill`                      | `guru_mapel` (guru terjadwal)                      | Isi jurnal pertama kali (`201 CREATED`) |
-| GET    | `/api/v1/journals`               | `journal.view` / `journal.view_all` | `guru_mapel` (miliknya), `admin`, `waka_kurikulum` | Daftar & rekap jurnal berhalaman        |
-| GET    | `/api/v1/journals/export`        | `journal.view_all`                  | `admin`, `waka_kurikulum`                          | Export rekap jurnal ke Excel (`.xlsx`)  |
-| GET    | `/api/v1/journals/{id}/download` | `journal.view` / `journal.view_all` | `guru_mapel` (miliknya), `admin`, `waka_kurikulum` | Unduh satu jurnal sebagai PDF           |
-| PATCH  | `/api/v1/journals/{id}`          | `journal.fill`                      | `guru_mapel` (guru terjadwal)                      | Ubah jurnal pada hari yang sama         |
-| PATCH  | `/api/v1/journals/{id}/correct`  | `journal.manage`                    | `admin`                                            | Koreksi jurnal tanpa batas hari         |
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| POST | `/api/v1/schedules/{id}/journal` | `journal.fill` | `guru_mapel` (guru terjadwal) | Isi jurnal pertama kali (`201 CREATED`) |
+| GET | `/api/v1/journals` | `journal.view` / `journal.view_all` | `guru_mapel` (miliknya), `admin`, `waka_kurikulum` | Daftar & rekap jurnal berhalaman |
+| GET | `/api/v1/journals/export` | `journal.view_all` | `admin`, `waka_kurikulum` | Export rekap jurnal ke Excel (`.xlsx`) |
+| GET | `/api/v1/journals/{id}/download` | `journal.view` / `journal.view_all` | `guru_mapel` (miliknya), `admin`, `waka_kurikulum` | Unduh satu jurnal sebagai PDF |
+| PATCH | `/api/v1/journals/{id}` | `journal.fill` | `guru_mapel` (guru terjadwal) | Ubah jurnal pada hari yang sama |
+| PATCH | `/api/v1/journals/{id}/correct` | `journal.manage` | `admin` | Koreksi jurnal tanpa batas hari |
 
 ### Aturan utama Epic 7
 
@@ -1371,13 +1371,13 @@ Absensi kegiatan hanya berlaku untuk jadwal bertipe `kegiatan`. Jika endpoint di
 
 ### Matriks Permission & Endpoint Epic 8
 
-| Method | Path                                           | Permission                                                               | Role yang Diizinkan                                                  | Deskripsi                                              |
-| ------ | ---------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------ |
-| GET    | `/api/v1/schedules/{id}/activity-participants` | `activity_attendance.view_participants` / `activity_attendance.view_all` | `wali_kelas` (kelasnya), `admin`, `waka_kurikulum`, `waka_kesiswaan` | Daftar peserta kegiatan + pre-fill izin/sakit          |
-| POST   | `/api/v1/schedules/{id}/activity-attendance`   | `activity_attendance.fill`                                               | `wali_kelas` (kelas jadwal tersebut)                                 | Input/ubah absensi kegiatan (`201` baru, `200` update) |
-| GET    | `/api/v1/activity-attendance`                  | `activity_attendance.view_participants` / `activity_attendance.view_all` | `wali_kelas` (kelasnya), `admin`, `waka_kurikulum`, `waka_kesiswaan` | Daftar absensi kegiatan berhalaman                     |
-| GET    | `/api/v1/activity-attendance/export`           | `activity_attendance.view_participants` / `activity_attendance.view_all` | `wali_kelas` (kelasnya), `admin`, `waka_kurikulum`, `waka_kesiswaan` | Export absensi kegiatan ke Excel (`.xlsx`)             |
-| PATCH  | `/api/v1/activity-attendance/{id}/correct`     | `activity_attendance.manage`                                             | `admin`, `waka_kurikulum`                                            | Koreksi status absensi kegiatan                        |
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/schedules/{id}/activity-participants` | `activity_attendance.view_participants` / `activity_attendance.view_all` | `wali_kelas` (kelasnya), `admin`, `waka_kurikulum`, `waka_kesiswaan` | Daftar peserta kegiatan + pre-fill izin/sakit |
+| POST | `/api/v1/schedules/{id}/activity-attendance` | `activity_attendance.fill` | `wali_kelas` (kelas jadwal tersebut) | Input/ubah absensi kegiatan (`201` baru, `200` update) |
+| GET | `/api/v1/activity-attendance` | `activity_attendance.view_participants` / `activity_attendance.view_all` | `wali_kelas` (kelasnya), `admin`, `waka_kurikulum`, `waka_kesiswaan` | Daftar absensi kegiatan berhalaman |
+| GET | `/api/v1/activity-attendance/export` | `activity_attendance.view_participants` / `activity_attendance.view_all` | `wali_kelas` (kelasnya), `admin`, `waka_kurikulum`, `waka_kesiswaan` | Export absensi kegiatan ke Excel (`.xlsx`) |
+| PATCH | `/api/v1/activity-attendance/{id}/correct` | `activity_attendance.manage` | `admin`, `waka_kurikulum` | Koreksi status absensi kegiatan |
 
 ### Aturan utama Epic 8
 
@@ -1395,26 +1395,26 @@ Absensi kegiatan hanya berlaku untuk jadwal bertipe `kegiatan`. Jika endpoint di
 
 ## Epic 9 — Homeroom Management
 
-| Method | Path                                         | Permission                            | Role yang Diizinkan                                               | Deskripsi                                                                                         |
-| ------ | -------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| PATCH  | `/api/v1/classes/{id}/wali-kelas`            | `homeroom.assign`                     | `admin`                                                           | Tugaskan / ganti / lepas Wali Kelas (optimistic locking `updated_at`)                             |
-| GET    | `/api/v1/classes/wali-kelas`                 | `homeroom.view`                       | `admin`, `waka_kurikulum`, `waka_kesiswaan`                       | Daftar kelas beserta penugasan Wali Kelas                                                         |
-| GET    | `/api/v1/classes/{id}/eligible-students`     | `class_member.invite`                 | `wali_kelas` (pemilik kelas)                                      | Daftar siswa aktif tanpa kelas (`class_id IS NULL`)                                               |
-| POST   | `/api/v1/classes/{id}/members`               | `class_member.invite`                 | `wali_kelas` (pemilik kelas)                                      | Undang siswa tanpa kelas ke kelasnya (alias: `POST .../invite-student`)                           |
-| PUT    | `/api/v1/classes/{id}/siswa-inti/{position}` | `siswa_inti.assign`                   | `wali_kelas` (pemilik kelas)                                      | Tetapkan Siswa Inti (`ketua_kelas`, `wakil_ketua`, `sekretaris_1`, `sekretaris_2`, alias `PATCH`) |
-| DELETE | `/api/v1/classes/{id}/siswa-inti/{position}` | `siswa_inti.assign`                   | `wali_kelas` (pemilik kelas)                                      | Cabut jabatan Siswa Inti & role `siswa_inti`                                                      |
-| GET    | `/api/v1/classes/{id}/members`               | `class_member.view` / `homeroom.view` | `wali_kelas`, `siswa_inti`, `siswa` (kelasnya), `admin`, `waka_*` | Daftar anggota kelas aktif                                                                        |
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| PATCH | `/api/v1/classes/{id}/wali-kelas` | `homeroom.assign` | `admin` | Tugaskan / ganti / lepas Wali Kelas (optimistic locking `updated_at`) |
+| GET | `/api/v1/classes/wali-kelas` | `homeroom.view` | `admin`, `waka_kurikulum`, `waka_kesiswaan` | Daftar kelas beserta penugasan Wali Kelas |
+| GET | `/api/v1/classes/{id}/eligible-students` | `class_member.invite` | `wali_kelas` (pemilik kelas) | Daftar siswa aktif tanpa kelas (`class_id IS NULL`) |
+| POST | `/api/v1/classes/{id}/members` | `class_member.invite` | `wali_kelas` (pemilik kelas) | Undang siswa tanpa kelas ke kelasnya (alias: `POST .../invite-student`) |
+| PUT | `/api/v1/classes/{id}/siswa-inti/{position}` | `siswa_inti.assign` | `wali_kelas` (pemilik kelas) | Tetapkan Siswa Inti (`ketua_kelas`, `wakil_ketua`, `sekretaris_1`, `sekretaris_2`, alias `PATCH`) |
+| DELETE | `/api/v1/classes/{id}/siswa-inti/{position}` | `siswa_inti.assign` | `wali_kelas` (pemilik kelas) | Cabut jabatan Siswa Inti & role `siswa_inti` |
+| GET | `/api/v1/classes/{id}/members` | `class_member.view` / `homeroom.view` | `wali_kelas`, `siswa_inti`, `siswa` (kelasnya), `admin`, `waka_*` | Daftar anggota kelas aktif |
 
 ---
 
 ## Epic 10 — Academic Year Migration
 
-| Method | Path                                           | Permission                             | Role yang Diizinkan       | Deskripsi                                                                |
-| ------ | ---------------------------------------------- | -------------------------------------- | ------------------------- | ------------------------------------------------------------------------ |
-| GET    | `/api/v1/academic-year-migration/preview`      | `academic_year.migrate`                | `waka_kurikulum`          | Preview dampak migrasi, pemetaan nama kelas, & status cooldown 30 hari   |
-| POST   | `/api/v1/academic-year-migration/run`          | `academic_year.migrate`                | `waka_kurikulum`          | Eksekusi migrasi semester (1→2) atau kenaikan kelas (Semester 2→TA Baru) |
-| GET    | `/api/v1/academic-year-migration/history`      | `academic_year.view_migration_history` | `admin`, `waka_kurikulum` | Daftar riwayat migrasi tahun ajaran                                      |
-| GET    | `/api/v1/academic-year-migration/history/{id}` | `academic_year.view_migration_history` | `admin`, `waka_kurikulum` | Detail riwayat migrasi beserta `notes` JSONB                             |
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/academic-year-migration/preview` | `academic_year.migrate` | `waka_kurikulum` | Preview dampak migrasi, pemetaan nama kelas, & status cooldown 30 hari |
+| POST | `/api/v1/academic-year-migration/run` | `academic_year.migrate` | `waka_kurikulum` | Eksekusi migrasi semester (1→2) atau kenaikan kelas (Semester 2→TA Baru) |
+| GET | `/api/v1/academic-year-migration/history` | `academic_year.view_migration_history` | `admin`, `waka_kurikulum` | Daftar riwayat migrasi tahun ajaran |
+| GET | `/api/v1/academic-year-migration/history/{id}` | `academic_year.view_migration_history` | `admin`, `waka_kurikulum` | Detail riwayat migrasi beserta `notes` JSONB |
 
 Background worker otomatis (`StartLifecycleWorker`) berjalan periodik setiap 1 jam untuk **F10.2** (nonaktifkan otomatis siswa tanpa kelas ≥ 30 hari, `no_class_30d`) dan **F10.3** (arsipkan otomatis alumni lulus ≥ 30 hari, `archived = true`).
 
@@ -1422,10 +1422,10 @@ Background worker otomatis (`StartLifecycleWorker`) berjalan periodik setiap 1 j
 
 ## Epic 13 — Activity Log
 
-| Method | Path                         | Permission          | Role yang Diizinkan | Deskripsi                                                                                                    |
-| ------ | ---------------------------- | ------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------ |
-| GET    | `/api/v1/activity-logs`      | `activity_log.view` | `admin`             | Daftar log aktivitas terfilter (`epic_source`, `event_code`, `is_system_actor`, `date_from`, `date_to`, `q`) |
-| GET    | `/api/v1/activity-logs/{id}` | `activity_log.view` | `admin`             | Detail log aktivitas (`404 LOG_NOT_FOUND` jika tidak ditemukan)                                              |
+| Method | Path | Permission | Role yang Diizinkan | Deskripsi |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/activity-logs` | `activity_log.view` | `admin` | Daftar log aktivitas terfilter (`epic_source`, `event_code`, `is_system_actor`, `date_from`, `date_to`, `q`) |
+| GET | `/api/v1/activity-logs/{id}` | `activity_log.view` | `admin` | Detail log aktivitas (`404 LOG_NOT_FOUND` jika tidak ditemukan) |
 
 ---
 
@@ -1451,89 +1451,89 @@ Branching di frontend sebaiknya memakai field **`code`**, bukan `message`.
 
 ### Gagal
 
-| Code                                  | HTTP | Keterangan                                                                   |
-| ------------------------------------- | ---- | ---------------------------------------------------------------------------- |
-| `VALIDATION_ERROR`                    | 422  | Validasi field gagal (lihat `errors[]`)                                      |
-| `UNAUTHORIZED`                        | 401  | Token tidak ada/tidak valid, atau akun nonaktif pada request terautentikasi  |
-| `AUTH_TOKEN_EXPIRED`                  | 401  | Access/refresh token kedaluwarsa                                             |
-| `AUTH_SESSION_REVOKED`                | 401  | Sesi dicabut/tidak valid                                                     |
-| `AUTH_INVALID_CREDENTIALS`            | 401  | Email/username atau password salah                                           |
-| `AUTH_ACCOUNT_LOCKED`                 | 423  | Akun terkunci sementara                                                      |
-| `AUTH_ACCOUNT_INACTIVE`               | 403  | Akun nonaktif saat login; request terautentikasi memakai `UNAUTHORIZED`      |
-| `FORBIDDEN`                           | 403  | Tidak punya hak akses (role/permission)                                      |
-| `NOT_FOUND`                           | 404  | Data tidak ditemukan                                                         |
-| `ACCOUNT_NOT_FOUND`                   | 404  | Akun target tidak ditemukan                                                  |
-| `AUTH_ACCOUNT_NOT_FOUND`              | 404  | Akun (untuk Google) belum terdaftar                                          |
-| `CONFLICT`                            | 409  | Duplikat data                                                                |
-| `EMAIL_ALREADY_EXISTS`                | 409  | Email sudah terdaftar pada manajemen akun                                    |
-| `ACCOUNT_ALREADY_ACTIVE`              | 409  | Akun sudah aktif                                                             |
-| `ACCOUNT_ALREADY_INACTIVE`            | 409  | Akun sudah nonaktif                                                          |
-| `STALE_DATA`                          | 409  | `updated_at` sudah berubah; muat ulang lalu coba lagi                        |
-| `LAST_ADMIN_PROTECTED`                | 409  | Operasi akan menghilangkan Admin terakhir                                    |
-| `SELF_ACTION_FORBIDDEN`               | 403  | Operasi pada akun sendiri tidak diizinkan                                    |
-| `ACCOUNT_HAS_HISTORY`                 | 409  | Akun masih memiliki riwayat data (FK `ON DELETE RESTRICT`)                   |
-| `ROLE_NOT_ASSIGNABLE`                 | 422  | Role terkunci/tidak boleh diberikan lewat endpoint ini                       |
-| `INVALID_ROLE_COMBINATION`            | 422  | Kombinasi role tidak valid atau akun tanpa role                              |
-| `ACCOUNT_TYPE_NOT_EDITABLE`           | 422  | Akun siswa tidak boleh diubah/dihapus lewat manajemen akun                   |
-| `ACADEMIC_YEAR_NOT_FOUND`             | 404  | Tahun ajaran tidak ditemukan                                                 |
-| `ACADEMIC_YEAR_ALREADY_EXISTS`        | 409  | Nama tahun ajaran sudah terdaftar                                            |
-| `ACADEMIC_YEAR_IN_USE`                | 409  | Tahun ajaran tidak dapat dihapus karena sudah memiliki kelas                 |
-| `SUBJECT_NOT_FOUND`                   | 404  | Mata pelajaran tidak ditemukan                                               |
-| `SUBJECT_ALREADY_EXISTS`              | 409  | Kode mata pelajaran sudah terdaftar                                          |
-| `SUBJECT_IN_USE`                      | 409  | Mata pelajaran sedang dipakai guru/jadwal (arahkan ke nonaktif)              |
-| `CLASS_NOT_FOUND`                     | 404  | Kelas tidak ditemukan                                                        |
-| `CLASS_ALREADY_EXISTS`                | 409  | Nama kelas sudah terdaftar pada tahun ajaran tersebut                        |
-| `CLASS_IN_USE`                        | 409  | Kelas masih memiliki siswa/jadwal terkait (arahkan ke nonaktif)              |
-| `TEACHER_NOT_FOUND`                   | 404  | Profil guru tidak ditemukan                                                  |
-| `TEACHER_PROFILE_ALREADY_EXISTS`      | 409  | Akun sudah memiliki profil guru                                              |
-| `ACCOUNT_NOT_TEACHER_ROLE`            | 422  | Akun yang dipilih tidak memiliki role `guru_mapel`                           |
-| `STUDENT_NOT_FOUND`                   | 404  | Profil siswa tidak ditemukan                                                 |
-| `IMPORT_FILE_INVALID`                 | 422  | File `.xlsx` rusak atau format header kolom tidak sesuai template            |
-| `IMPORT_NOT_VALIDATED`                | 422  | `import_token` tidak ditemukan, sudah dipakai, atau kedaluwarsa              |
-| `SCHEDULE_NOT_FOUND`                  | 404  | Baris jadwal tidak ditemukan                                                 |
-| `SCHEDULE_SLOT_CONFLICT`              | 409  | Jadwal kelas atau guru bentrok pada tanggal dan jam tersebut                 |
-| `SCHEDULE_ALREADY_ACTIVITY`           | 409  | Jadwal sudah berstatus `kegiatan`                                            |
-| `SCHEDULE_ALREADY_LESSON`             | 409  | Jadwal sudah berstatus `pelajaran`                                           |
-| `SCHEDULE_IN_USE`                     | 409  | Jadwal sudah memiliki data absensi/jurnal/kegiatan terkait                   |
-| `JOURNAL_NOT_FOUND`                   | 404  | Jurnal mengajar tidak ditemukan                                              |
-| `JOURNAL_ALREADY_EXISTS`              | 409  | Jurnal untuk jadwal tersebut sudah pernah diisi                              |
-| `JOURNAL_EDIT_WINDOW_CLOSED`          | 403  | Pengisian/perubahan jurnal hanya boleh pada hari yang sama dengan jadwal     |
-| `ACTIVITY_ATTENDANCE_NOT_FOUND`       | 404  | Data absensi kegiatan tidak ditemukan                                        |
-| `ATTENDANCE_FORM_NOT_AVAILABLE`       | 403  | Form absensi belum terbuka (guru belum konfirmasi QR / jam belum selesai)    |
-| `ATTENDANCE_ALREADY_RECORDED`         | 409  | Ceklis absensi pada jadwal ini sudah pernah disubmit                         |
-| `ATTENDANCE_NOT_FOUND`                | 404  | Data absensi siswa tidak ditemukan                                           |
-| `LEAVE_REQUEST_DEADLINE_PASSED`       | 422  | Pengajuan izin/sakit melewati batas pukul `09:00` WIB hari ini               |
-| `LEAVE_REQUEST_ALREADY_ACTIVE`        | 409  | Siswa sudah memiliki pengajuan izin/sakit pada tanggal ini                   |
-| `LEAVE_REQUEST_ALREADY_REVIEWED`      | 409  | Pengajuan izin/sakit sudah pernah diverifikasi Wali Kelas (keputusan final)  |
-| `LEAVE_REQUEST_NOT_FOUND`             | 404  | Data pengajuan izin/sakit tidak ditemukan                                    |
-| `EVIDENCE_FILE_REQUIRED`              | 422  | File bukti foto atau PDF wajib dilampirkan                                   |
-| `EVIDENCE_FILE_INVALID`               | 422  | Format atau ukuran file bukti tidak valid (maks 5 MB, JPG/PNG/WEBP/PDF)      |
-| `STUDENT_OUT_OF_SCOPE`                | 403  | Siswa berada di luar cakupan kelas pemanggil                                 |
-| `QR_CODE_EXPIRED`                     | 400  | QR Code atau kode cadangan sudah melewati masa berlaku 30 detik              |
-| `QR_CODE_INVALID`                     | 400  | QR Code atau kode cadangan tidak dikenal                                     |
-| `TEACHER_ATTENDANCE_ALREADY_RECORDED` | 409  | Kehadiran guru untuk jadwal ini sudah tercatat                               |
-| `TEACHER_ATTENDANCE_NOT_FOUND`        | 404  | Data kehadiran guru tidak ditemukan                                          |
-| `SCHEDULE_TYPE_NOT_SUPPORTED`         | 422  | Operasi hanya berlaku untuk tipe jadwal yang sesuai (`pelajaran`/`kegiatan`) |
-| `SCHEDULE_NOT_ACTIVE`                 | 422  | Tidak ada jadwal pelajaran yang sedang berlangsung saat ini                  |
-| `REASON_REQUIRED`                     | 422  | Alasan koreksi status kehadiran guru wajib diisi                             |
-| `MIGRATION_IN_PROGRESS`               | 409  | Eksekusi migrasi tahun ajaran sedang berjalan                                |
-| `COOLDOWN_CONFIRMATION_REQUIRED`      | 422  | Migrasi terakhir kurang dari 30 hari lalu; butuh `confirm_cooldown_override` |
-| `LOG_NOT_FOUND`                       | 404  | Log aktivitas tidak ditemukan                                                |
-| `NIP_ALREADY_EXISTS`                  | 409  | NIP sudah terdaftar pada guru lain                                           |
-| `ROLE_IN_USE_ACTIVE_SCHEDULE`         | 409  | Role `guru_mapel` masih memiliki jadwal aktif tahun ajaran berjalan          |
-| `INTERNAL_ERROR`                      | 500  | Kesalahan server                                                             |
-| `RATE_LIMITED`                        | 429  | Terlalu banyak request per-IP                                                |
-| `OTP_INVALID`                         | 400  | Kode OTP salah                                                               |
-| `OTP_EXPIRED`                         | 400  | Kode OTP kedaluwarsa                                                         |
-| `OTP_TOO_MANY_ATTEMPTS`               | 429  | Percobaan OTP habis                                                          |
-| `OTP_RESEND_TOO_SOON`                 | 429  | Cooldown kirim ulang belum lewat                                             |
-| `OTP_RESEND_LIMIT`                    | 429  | Batas kirim per jam tercapai                                                 |
-| `AUTH_RESET_TOKEN_INVALID`            | 401  | Reset token tidak valid/sudah dipakai                                        |
-| `AUTH_RESET_TOKEN_EXPIRED`            | 401  | Reset token kedaluwarsa                                                      |
-| `AUTH_PASSWORD_SAME`                  | 400  | Password baru sama dengan password lama                                      |
-| `AUTH_GOOGLE_DISABLED`                | 503  | Google Sign-In belum dikonfigurasi                                           |
-| `AUTH_GOOGLE_TOKEN_INVALID`           | 401  | ID token Google tidak valid                                                  |
-| `AUTH_GOOGLE_EMAIL_UNVERIFIED`        | 401  | Email Google belum terverifikasi                                             |
+| Code                             | HTTP | Keterangan                                                                  |
+| -------------------------------- | ---- | --------------------------------------------------------------------------- |
+| `VALIDATION_ERROR`               | 422  | Validasi field gagal (lihat `errors[]`)                                     |
+| `UNAUTHORIZED`                   | 401  | Token tidak ada/tidak valid, atau akun nonaktif pada request terautentikasi |
+| `AUTH_TOKEN_EXPIRED`             | 401  | Access/refresh token kedaluwarsa                                            |
+| `AUTH_SESSION_REVOKED`           | 401  | Sesi dicabut/tidak valid                                                    |
+| `AUTH_INVALID_CREDENTIALS`       | 401  | Email/username atau password salah                                          |
+| `AUTH_ACCOUNT_LOCKED`            | 423  | Akun terkunci sementara                                                     |
+| `AUTH_ACCOUNT_INACTIVE`          | 403  | Akun nonaktif saat login; request terautentikasi memakai `UNAUTHORIZED`     |
+| `FORBIDDEN`                      | 403  | Tidak punya hak akses (role/permission)                                     |
+| `NOT_FOUND`                      | 404  | Data tidak ditemukan                                                        |
+| `ACCOUNT_NOT_FOUND`              | 404  | Akun target tidak ditemukan                                                 |
+| `AUTH_ACCOUNT_NOT_FOUND`         | 404  | Akun (untuk Google) belum terdaftar                                         |
+| `CONFLICT`                       | 409  | Duplikat data                                                               |
+| `EMAIL_ALREADY_EXISTS`           | 409  | Email sudah terdaftar pada manajemen akun                                   |
+| `ACCOUNT_ALREADY_ACTIVE`         | 409  | Akun sudah aktif                                                            |
+| `ACCOUNT_ALREADY_INACTIVE`       | 409  | Akun sudah nonaktif                                                         |
+| `STALE_DATA`                     | 409  | `updated_at` sudah berubah; muat ulang lalu coba lagi                       |
+| `LAST_ADMIN_PROTECTED`           | 409  | Operasi akan menghilangkan Admin terakhir                                   |
+| `SELF_ACTION_FORBIDDEN`          | 403  | Operasi pada akun sendiri tidak diizinkan                                   |
+| `ACCOUNT_HAS_HISTORY`            | 409  | Akun masih memiliki riwayat data (FK `ON DELETE RESTRICT`)                  |
+| `ROLE_NOT_ASSIGNABLE`            | 422  | Role terkunci/tidak boleh diberikan lewat endpoint ini                      |
+| `INVALID_ROLE_COMBINATION`       | 422  | Kombinasi role tidak valid atau akun tanpa role                             |
+| `ACCOUNT_TYPE_NOT_EDITABLE`      | 422  | Akun siswa tidak boleh diubah/dihapus lewat manajemen akun                  |
+| `ACADEMIC_YEAR_NOT_FOUND`        | 404  | Tahun ajaran tidak ditemukan                                                |
+| `ACADEMIC_YEAR_ALREADY_EXISTS`   | 409  | Nama tahun ajaran sudah terdaftar                                           |
+| `ACADEMIC_YEAR_IN_USE`           | 409  | Tahun ajaran tidak dapat dihapus karena sudah memiliki kelas                |
+| `SUBJECT_NOT_FOUND`              | 404  | Mata pelajaran tidak ditemukan                                              |
+| `SUBJECT_ALREADY_EXISTS`         | 409  | Kode mata pelajaran sudah terdaftar                                         |
+| `SUBJECT_IN_USE`                 | 409  | Mata pelajaran sedang dipakai guru/jadwal (arahkan ke nonaktif)             |
+| `CLASS_NOT_FOUND`                | 404  | Kelas tidak ditemukan                                                       |
+| `CLASS_ALREADY_EXISTS`           | 409  | Nama kelas sudah terdaftar pada tahun ajaran tersebut                       |
+| `CLASS_IN_USE`                   | 409  | Kelas masih memiliki siswa/jadwal terkait (arahkan ke nonaktif)             |
+| `TEACHER_NOT_FOUND`              | 404  | Profil guru tidak ditemukan                                                 |
+| `TEACHER_PROFILE_ALREADY_EXISTS` | 409  | Akun sudah memiliki profil guru                                             |
+| `ACCOUNT_NOT_TEACHER_ROLE`       | 422  | Akun yang dipilih tidak memiliki role `guru_mapel`                          |
+| `STUDENT_NOT_FOUND`              | 404  | Profil siswa tidak ditemukan                                                |
+| `IMPORT_FILE_INVALID`            | 422  | File `.xlsx` rusak atau format header kolom tidak sesuai template           |
+| `IMPORT_NOT_VALIDATED`           | 422  | `import_token` tidak ditemukan, sudah dipakai, atau kedaluwarsa             |
+| `SCHEDULE_NOT_FOUND`             | 404  | Baris jadwal tidak ditemukan                                                |
+| `SCHEDULE_SLOT_CONFLICT`         | 409  | Jadwal kelas atau guru bentrok pada tanggal dan jam tersebut                |
+| `SCHEDULE_ALREADY_ACTIVITY`      | 409  | Jadwal sudah berstatus `kegiatan`                                           |
+| `SCHEDULE_ALREADY_LESSON`        | 409  | Jadwal sudah berstatus `pelajaran`                                          |
+| `SCHEDULE_IN_USE`                | 409  | Jadwal sudah memiliki data absensi/jurnal/kegiatan terkait                  |
+| `JOURNAL_NOT_FOUND`              | 404  | Jurnal mengajar tidak ditemukan                                             |
+| `JOURNAL_ALREADY_EXISTS`         | 409  | Jurnal untuk jadwal tersebut sudah pernah diisi                             |
+| `JOURNAL_EDIT_WINDOW_CLOSED`     | 403  | Pengisian/perubahan jurnal hanya boleh pada hari yang sama dengan jadwal    |
+| `ACTIVITY_ATTENDANCE_NOT_FOUND`  | 404  | Data absensi kegiatan tidak ditemukan                                       |
+| `ATTENDANCE_FORM_NOT_AVAILABLE`  | 403  | Form absensi belum terbuka (guru belum konfirmasi QR / jam belum selesai)   |
+| `ATTENDANCE_ALREADY_RECORDED`    | 409  | Ceklis absensi pada jadwal ini sudah pernah disubmit                        |
+| `ATTENDANCE_NOT_FOUND`           | 404  | Data absensi siswa tidak ditemukan                                          |
+| `LEAVE_REQUEST_DEADLINE_PASSED`  | 422  | Pengajuan izin/sakit melewati batas pukul `09:00` WIB hari ini              |
+| `LEAVE_REQUEST_ALREADY_ACTIVE`   | 409  | Siswa sudah memiliki pengajuan izin/sakit pada tanggal ini                  |
+| `LEAVE_REQUEST_ALREADY_REVIEWED` | 409  | Pengajuan izin/sakit sudah pernah diverifikasi Wali Kelas (keputusan final) |
+| `LEAVE_REQUEST_NOT_FOUND`        | 404  | Data pengajuan izin/sakit tidak ditemukan                                   |
+| `EVIDENCE_FILE_REQUIRED`         | 422  | File bukti foto atau PDF wajib dilampirkan                                  |
+| `EVIDENCE_FILE_INVALID`          | 422  | Format atau ukuran file bukti tidak valid (maks 5 MB, JPG/PNG/WEBP/PDF)     |
+| `STUDENT_OUT_OF_SCOPE`           | 403  | Siswa berada di luar cakupan kelas pemanggil                                |
+| `QR_CODE_EXPIRED`                | 400  | QR Code atau kode cadangan sudah melewati masa berlaku 30 detik             |
+| `QR_CODE_INVALID`                | 400  | QR Code atau kode cadangan tidak dikenal                                    |
+| `TEACHER_ATTENDANCE_ALREADY_RECORDED` | 409 | Kehadiran guru untuk jadwal ini sudah tercatat                           |
+| `TEACHER_ATTENDANCE_NOT_FOUND`   | 404  | Data kehadiran guru tidak ditemukan                                         |
+| `SCHEDULE_TYPE_NOT_SUPPORTED`    | 422  | Operasi hanya berlaku untuk tipe jadwal yang sesuai (`pelajaran`/`kegiatan`) |
+| `SCHEDULE_NOT_ACTIVE`            | 422  | Tidak ada jadwal pelajaran yang sedang berlangsung saat ini                 |
+| `REASON_REQUIRED`                | 422  | Alasan koreksi status kehadiran guru wajib diisi                            |
+| `MIGRATION_IN_PROGRESS`          | 409  | Eksekusi migrasi tahun ajaran sedang berjalan                               |
+| `COOLDOWN_CONFIRMATION_REQUIRED` | 422  | Migrasi terakhir kurang dari 30 hari lalu; butuh `confirm_cooldown_override` |
+| `LOG_NOT_FOUND`                  | 404  | Log aktivitas tidak ditemukan                                               |
+| `NIP_ALREADY_EXISTS`             | 409  | NIP sudah terdaftar pada guru lain                                          |
+| `ROLE_IN_USE_ACTIVE_SCHEDULE`    | 409  | Role `guru_mapel` masih memiliki jadwal aktif tahun ajaran berjalan         |
+| `INTERNAL_ERROR`                 | 500  | Kesalahan server                                                            |
+| `RATE_LIMITED`                   | 429  | Terlalu banyak request per-IP                                               |
+| `OTP_INVALID`                    | 400  | Kode OTP salah                                                              |
+| `OTP_EXPIRED`                    | 400  | Kode OTP kedaluwarsa                                                        |
+| `OTP_TOO_MANY_ATTEMPTS`          | 429  | Percobaan OTP habis                                                         |
+| `OTP_RESEND_TOO_SOON`            | 429  | Cooldown kirim ulang belum lewat                                            |
+| `OTP_RESEND_LIMIT`               | 429  | Batas kirim per jam tercapai                                                |
+| `AUTH_RESET_TOKEN_INVALID`       | 401  | Reset token tidak valid/sudah dipakai                                       |
+| `AUTH_RESET_TOKEN_EXPIRED`       | 401  | Reset token kedaluwarsa                                                     |
+| `AUTH_PASSWORD_SAME`             | 400  | Password baru sama dengan password lama                                     |
+| `AUTH_GOOGLE_DISABLED`           | 503  | Google Sign-In belum dikonfigurasi                                          |
+| `AUTH_GOOGLE_TOKEN_INVALID`      | 401  | ID token Google tidak valid                                                 |
+| `AUTH_GOOGLE_EMAIL_UNVERIFIED`   | 401  | Email Google belum terverifikasi                                            |
 
 ### Kode detail field (`errors[].code`)
 
