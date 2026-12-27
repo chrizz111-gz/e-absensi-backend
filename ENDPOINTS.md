@@ -1311,7 +1311,7 @@ Seluruh endpoint Epic 5 wajib memakai **Bearer access token** dan dilindungi mid
 | GET | `/api/v1/attendances/alpha-warnings` | `attendance.view` | `admin`, `waka_kurikulum`, `waka_kesiswaan`, `wali_kelas`, `siswa`, `siswa_inti` | Daftar log peringatan dini akumulasi Alpha (`3 / 5 / 9` hari) |
 | POST | `/api/v1/leave-requests` | `leave_request.submit` | `siswa`, `siswa_inti` | Pengajuan izin/sakit hari ini sebelum pukul `09:00` WIB |
 | GET | `/api/v1/leave-requests` | `attendance.view` | Seluruh 7 role | Daftar pengajuan izin/sakit (dengan masking privasi untuk Guru/Siswa Inti) |
-| GET | `/api/v1/leave-requests/class-today` | `attendance.view` | `siswa_inti`, `guru_mapel`, `wali_kelas`, `admin`, `waka_*` | Widget status izin/sakit kelas hari ini (tanpa alasan/bukti pribadi) |
+| GET | `/api/v1/leave-requests/class-today` | `leave_request.view_class_summary` | `siswa`, `siswa_inti`, `wali_kelas` | Widget status izin/sakit kelas hari ini (tanpa alasan/bukti pribadi, alias `/classes/my/leave-summary`) |
 | PATCH | `/api/v1/leave-requests/{id}/approve` | `leave_request.review` | `wali_kelas` | Setujui izin/sakit → auto-fill `izin`/`sakit` ke seluruh mapel hari itu |
 | PATCH | `/api/v1/leave-requests/{id}/reject` | `leave_request.review` | `wali_kelas` | Tolak izin/sakit → auto-fill `alpha` ke seluruh mapel hari itu |
 | POST | `/api/v1/permission-letters` | `permission_letter.upload` | `siswa_inti` | Upload bukti surat `pulang_tatib` atau `dispensasi` teman sekelas |

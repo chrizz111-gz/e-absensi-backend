@@ -933,8 +933,8 @@ func (s *StudentAttendanceService) SubmitLeaveRequest(ctx context.Context, actor
 	if evidenceURL == "" {
 		return nil, utils.ErrEvidenceFileRequired.WithField("evidence_file", utils.CodeEvidenceFileRequired, "Bukti foto atau dokumen PDF wajib dilampirkan")
 	}
-	if len(evidenceURL) > 1000 {
-		return nil, validationError("evidence_file_url", utils.FieldTooLong, "URL file bukti maksimal 1000 karakter")
+	if !isValidUploadedEvidencePath(evidenceURL) {
+		return nil, utils.ErrEvidenceFileInvalid.WithField("evidence_file", utils.CodeEvidenceFileInvalid, "Bukti wajib berupa file gambar/PDF yang diunggah ke server")
 	}
 
 	now := s.now().In(jakartaLocation())
@@ -1240,7 +1240,8 @@ func (s *StudentAttendanceService) ListLeaveRequests(ctx context.Context, actorI
 func (s *StudentAttendanceService) GetClassTodayLeaveSummary(ctx context.Context, actorID int64, actorRoles []string, classID *int64, dateStr string) (*dto.ClassTodayLeaveSummaryResponse, error) {
 	now := s.now().In(jakartaLocation())
 	targetDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
-	if strings.TrimSpace(dateStr) != "" {
+	isStaffOrWali := hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum, models.RoleWakaKesiswaan, models.RoleGuruMapel, models.RoleWaliKelas)
+	if isStaffOrWali && strings.TrimSpace(dateStr) != "" {
 		parsed, err := parseDateField("date", dateStr)
 		if err != nil {
 			return nil, err
@@ -1330,8 +1331,8 @@ func (s *StudentAttendanceService) UploadPermissionLetter(ctx context.Context, a
 	if evidenceURL == "" {
 		return nil, utils.ErrEvidenceFileRequired.WithField("evidence_file", utils.CodeEvidenceFileRequired, "File bukti surat izin wajib dilampirkan")
 	}
-	if len(evidenceURL) > 1000 {
-		return nil, validationError("evidence_file_url", utils.FieldTooLong, "URL file bukti maksimal 1000 karakter")
+	if !isValidUploadedEvidencePath(evidenceURL) {
+		return nil, utils.ErrEvidenceFileInvalid.WithField("evidence_file", utils.CodeEvidenceFileInvalid, "Bukti surat wajib berupa file gambar/PDF yang diunggah ke server")
 	}
 
 	var notePtr *string
@@ -1464,17 +1465,48 @@ func (s *StudentAttendanceService) ListPermissionLetters(ctx context.Context, ac
 		return nil, utils.ErrInternal
 	}
 
-	if canViewAll || hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum, models.RoleWakaKesiswaan, models.RoleGuruMapel) {
+	if canViewAll || hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum, models.RoleWakaKesiswaan) {
 		// Dapat melihat surat izin lintas kelas sesuai filter (termasuk Waka Kurikulum via permission_letter.view_all).
-	} else if hasAnyRole(actorRoles, models.RoleWaliKelas) {
-		waliClassIDs, err := s.classes.FindIDsByWaliKelas(actorID)
-		if err != nil {
-			return nil, utils.ErrInternal
+	} else if hasAnyRole(actorRoles, models.RoleWaliKelas, models.RoleGuruMapel) {
+		allowedSet := make(map[int64]bool)
+		if hasAnyRole(actorRoles, models.RoleWaliKelas) {
+			waliClassIDs, err := s.classes.FindIDsByWaliKelas(actorID)
+			if err != nil {
+				return nil, utils.ErrInternal
+			}
+			for _, cid := range waliClassIDs {
+				allowedSet[cid] = true
+			}
 		}
-		if filter.ClassID != nil && !containsInt64(waliClassIDs, *filter.ClassID) {
+		if hasAnyRole(actorRoles, models.RoleGuruMapel) {
+			teacher, err := s.teachers.FindByUserID(actorID)
+			if err == nil {
+				var taughtClassIDs []int64
+				if err := s.db.Table("schedules").Where("teacher_id = ?", teacher.ID).Distinct("class_id").Pluck("class_id", &taughtClassIDs).Error; err == nil {
+					for _, cid := range taughtClassIDs {
+						allowedSet[cid] = true
+					}
+				}
+				var tmplClassIDs []int64
+				if err := s.db.Table("schedule_templates").Where("teacher_id = ? AND is_active = true", teacher.ID).Distinct("class_id").Pluck("class_id", &tmplClassIDs).Error; err == nil {
+					for _, cid := range tmplClassIDs {
+						allowedSet[cid] = true
+					}
+				}
+			}
+		}
+		allowedClassIDs := make([]int64, 0, len(allowedSet))
+		for cid := range allowedSet {
+			allowedClassIDs = append(allowedClassIDs, cid)
+		}
+		if filter.ClassID != nil && !containsInt64(allowedClassIDs, *filter.ClassID) {
 			return nil, utils.ErrForbidden
 		}
-		params.RestrictToClassIDs = waliClassIDs
+		if len(allowedClassIDs) == 0 {
+			params.DenyAll = true
+		} else {
+			params.RestrictToClassIDs = allowedClassIDs
+		}
 	} else if hasAnyRole(actorRoles, models.RoleSiswaInti) {
 		student, err := s.students.FindByUserID(actorID)
 		if err != nil || student.ClassID == nil {
@@ -2004,10 +2036,22 @@ func toStudentAttendanceResponse(rec *models.StudentAttendance) dto.StudentAtten
 	return resp
 }
 
+func isValidUploadedEvidencePath(raw string) bool {
+	if len(raw) == 0 || len(raw) > 1000 || !strings.HasPrefix(raw, "/uploads/") {
+		return false
+	}
+	lower := strings.ToLower(raw)
+	for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp", ".pdf"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
+
 func toLeaveRequestResponse(rec *models.LeaveRequest, maskSensitive bool) dto.LeaveRequestResponse {
 	resp := dto.LeaveRequestResponse{
 		ID:         rec.ID,
-		StudentID:  rec.StudentID,
 		ClassID:    rec.ClassID,
 		Type:       rec.Type,
 		Date:       rec.Date.Format(dateFormatYYYYMMDD),
@@ -2017,18 +2061,22 @@ func toLeaveRequestResponse(rec *models.LeaveRequest, maskSensitive bool) dto.Le
 		CreatedAt:  rec.CreatedAt,
 	}
 	if !maskSensitive {
+		resp.StudentID = rec.StudentID
 		resp.Reason = rec.Reason
 		resp.EvidenceFileURL = rec.EvidenceFileURL
 	}
 	if rec.Student.ID > 0 {
-		resp.Student = &dto.StudentSummary{
-			ID:       rec.Student.ID,
-			UserID:   rec.Student.UserID,
+		summary := &dto.StudentSummary{
 			Name:     rec.Student.User.Name,
-			NISN:     rec.Student.NISN,
-			ClassID:  rec.Student.ClassID,
 			IsActive: rec.Student.User.IsActive,
 		}
+		if !maskSensitive {
+			summary.ID = rec.Student.ID
+			summary.UserID = rec.Student.UserID
+			summary.NISN = rec.Student.NISN
+			summary.ClassID = rec.Student.ClassID
+		}
+		resp.Student = summary
 	}
 	if rec.Class.ID > 0 {
 		resp.Class = &dto.ScheduleClassSummary{

@@ -304,15 +304,17 @@ type SchoolActivityListFilter struct {
 
 // SchoolActivityResponse adalah representasi satu kegiatan sekolah.
 type SchoolActivityResponse struct {
-	ID        int64                  `json:"id"`
-	Date      string                 `json:"date"`
-	Name      string                 `json:"name"`
-	StartTime string                 `json:"start_time"`
-	EndTime   string                 `json:"end_time"`
-	CreatedBy *int64                 `json:"created_by,omitempty"`
-	UpdatedAt time.Time              `json:"updated_at"`
-	ClassIDs  []int64                `json:"class_ids"`
-	Classes   []ScheduleClassSummary `json:"classes"`
+	ID               int64                  `json:"id"`
+	Date             string                 `json:"date"`
+	Name             string                 `json:"name"`
+	StartTime        string                 `json:"start_time"`
+	EndTime          string                 `json:"end_time"`
+	Source           string                 `json:"source,omitempty"`
+	AttendanceStatus string                 `json:"attendance_status,omitempty"`
+	CreatedBy        *int64                 `json:"created_by,omitempty"`
+	UpdatedAt        time.Time              `json:"updated_at"`
+	ClassIDs         []int64                `json:"class_ids"`
+	Classes          []ScheduleClassSummary `json:"classes"`
 }
 
 // SchoolActivityListResponse adalah payload daftar kegiatan sekolah.

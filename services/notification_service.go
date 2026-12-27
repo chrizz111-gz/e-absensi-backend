@@ -231,6 +231,14 @@ func (s *NotificationService) dispatchBatchSync(ctx context.Context, triggerEven
 	})
 }
 
+// DeleteSchoolActivityNotificationsTx menghapus notifikasi SCHEDULE_TO_ACTIVITY terkait
+// kegiatan yang dibatalkan/dihapus agar siswa tidak melihat notifikasi jadwal yang sudah hilang.
+func (s *NotificationService) DeleteSchoolActivityNotificationsTx(tx *gorm.DB, activityID int64) error {
+	prefix := fmt.Sprintf("schedule_to_activity:%d:%%", activityID)
+	return tx.Where("type = ? AND idempotency_key LIKE ?", models.NotificationTypeScheduleToActivity, prefix).
+		Delete(&models.Notification{}).Error
+}
+
 // NotifyJournalReminder memicu notifikasi F12.2 (pengingat jurnal).
 func (s *NotificationService) NotifyJournalReminder(scheduleID, classID, subjectID, targetTeacherID, targetUserID int64, isSubstitute bool, subjectName, className string) {
 	if targetUserID <= 0 {

@@ -179,15 +179,40 @@ func (r *TeachingJournalRepository) ListSchedulesWithJournals(params JournalList
 	}
 
 	// Hitung statistik kelengkapan tanpa filter is_filled agar persentase tetap akurat
-	// untuk cakupan tanggal/guru/kelas/mapel yang dipilih.
+	// untuk cakupan tanggal/guru/kelas/mapel yang dipilih (No. 26: jadwal yang diambil
+	// alih guru pengganti dihitung sebagai kewajiban guru pengganti, bukan guru asal).
 	statsParams := params
 	statsParams.IsFilled = nil
+	statsQuery := r.applyScheduleJournalFilters(r.db, statsParams)
+	if statsParams.TeacherID != nil {
+		tid := *statsParams.TeacherID
+		statsQuery = statsQuery.Where(`(
+			EXISTS (
+				SELECT 1 FROM teacher_attendances ta_sub
+				WHERE ta_sub.schedule_id = schedules.id
+				  AND ta_sub.status = ?
+				  AND ta_sub.confirmed_teacher_id = ?
+			)
+			OR (
+				schedules.teacher_id = ?
+				AND NOT EXISTS (
+					SELECT 1 FROM teacher_attendances ta_other
+					WHERE ta_other.schedule_id = schedules.id
+					  AND ta_other.status = ?
+					  AND ta_other.confirmed_teacher_id IS NOT NULL
+				)
+			)
+		)`,
+			models.TeacherAttendanceStatusGuruPengganti, tid,
+			tid, models.TeacherAttendanceStatusGuruPengganti,
+		)
+	}
 	type statsRow struct {
 		TotalSchedules int64
 		TotalFilled    int64
 	}
 	var st statsRow
-	if err := r.applyScheduleJournalFilters(r.db, statsParams).
+	if err := statsQuery.
 		Select("COUNT(schedules.id) AS total_schedules, COUNT(tj.id) AS total_filled").
 		Scan(&st).Error; err != nil {
 		return nil, 0, 0, 0, err

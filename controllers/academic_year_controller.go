@@ -52,6 +52,16 @@ func (h *AcademicYearController) List(c *gin.Context) {
 	utils.SuccessResponse(c, http.StatusOK, utils.CodeSuccess, "Daftar tahun ajaran berhasil diambil", result)
 }
 
+// GetActive menangani GET /api/v1/academic-years/active (akses seluruh user login, mis. Wali Kelas).
+func (h *AcademicYearController) GetActive(c *gin.Context) {
+	result, err := h.years.GetActive(c.Request.Context())
+	if err != nil {
+		c.Error(err)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, utils.CodeSuccess, "Tahun ajaran aktif berhasil diambil", result)
+}
+
 // Get menangani GET /api/v1/academic-years/{id}.
 func (h *AcademicYearController) Get(c *gin.Context) {
 	id, ok := parseUserID(c)

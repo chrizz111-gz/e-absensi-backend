@@ -60,45 +60,48 @@ type StudentRecapRow struct {
 
 // LeaveRequestListParams adalah parameter query tervalidasi untuk daftar izin/sakit (F5.6-F5.9).
 type LeaveRequestListParams struct {
-	Page               int
-	Limit              int
-	DateFrom           time.Time
-	DateTo             time.Time
-	ClassID            *int64
-	StudentID          *int64
-	Type               string
-	Status             string
-	RestrictToClassIDs []int64
-	RestrictToStudent  *int64
-	DenyAll            bool
+	Page                 int
+	Limit                int
+	DateFrom             time.Time
+	DateTo               time.Time
+	ClassID              *int64
+	StudentID            *int64
+	Type                 string
+	Status               string
+	RestrictToClassIDs   []int64
+	RestrictToStudent    *int64
+	RestrictToUploadedBy *int64
+	DenyAll              bool
 }
 
 // PermissionLetterListParams adalah parameter query tervalidasi untuk daftar surat izin (F5.8).
 type PermissionLetterListParams struct {
-	Page               int
-	Limit              int
-	LetterDate         time.Time
-	DateFrom           time.Time
-	DateTo             time.Time
-	ClassID            *int64
-	StudentID          *int64
-	Type               string
-	RestrictToClassIDs []int64
-	RestrictToStudent  *int64
-	DenyAll            bool
+	Page                 int
+	Limit                int
+	LetterDate           time.Time
+	DateFrom             time.Time
+	DateTo               time.Time
+	ClassID              *int64
+	StudentID            *int64
+	Type                 string
+	RestrictToClassIDs   []int64
+	RestrictToStudent    *int64
+	RestrictToUploadedBy *int64
+	DenyAll              bool
 }
 
 // AlphaWarningListParams adalah parameter query untuk daftar log peringatan dini Alpha (F5.10).
 type AlphaWarningListParams struct {
-	Page               int
-	Limit              int
-	AcademicYearID     *int64
-	ClassID            *int64
-	StudentID          *int64
-	Threshold          *int16
-	RestrictToClassIDs []int64
-	RestrictToStudent  *int64
-	DenyAll            bool
+	Page                 int
+	Limit                int
+	AcademicYearID       *int64
+	ClassID              *int64
+	StudentID            *int64
+	Threshold            *int16
+	RestrictToClassIDs   []int64
+	RestrictToStudent    *int64
+	RestrictToUploadedBy *int64
+	DenyAll              bool
 }
 
 // StudentAttendanceRepository mengelola query untuk EPIC 5:
@@ -190,6 +193,7 @@ func (r *StudentAttendanceRepository) UpsertStudentAttendance(rec *models.Studen
 		DO UPDATE SET
 			status = EXCLUDED.status,
 			source = EXCLUDED.source,
+			created_by = CASE WHEN student_attendances.source = 'auto_from_leave_request' THEN EXCLUDED.created_by ELSE student_attendances.created_by END,
 			updated_by = EXCLUDED.updated_by,
 			note = EXCLUDED.note,
 			updated_at = EXCLUDED.updated_at
@@ -206,6 +210,7 @@ func (r *StudentAttendanceRepository) UpsertStudentAttendanceFromLeave(rec *mode
 		DO UPDATE SET
 			status = EXCLUDED.status,
 			source = EXCLUDED.source,
+			created_by = CASE WHEN student_attendances.source = 'auto_from_leave_request' THEN EXCLUDED.created_by ELSE student_attendances.created_by END,
 			updated_by = EXCLUDED.updated_by,
 			note = EXCLUDED.note,
 			updated_at = EXCLUDED.updated_at
@@ -371,7 +376,16 @@ func (r *StudentAttendanceRepository) RecapByStudents(params StudentAttendanceLi
 		baseStudentQuery = baseStudentQuery.Where("students.class_id = ?", *params.ClassID)
 	}
 	if params.AcademicYearID != nil {
-		baseStudentQuery = baseStudentQuery.Where("classes.academic_year_id = ?", *params.AcademicYearID)
+		baseStudentQuery = baseStudentQuery.Where(
+			`(classes.academic_year_id = ? OR EXISTS (SELECT 1 FROM student_attendances sa_ay JOIN schedules sc_ay ON sc_ay.id = sa_ay.schedule_id JOIN classes c_ay ON c_ay.id = sc_ay.class_id WHERE sa_ay.student_id = students.id AND c_ay.academic_year_id = ?))`,
+			*params.AcademicYearID, *params.AcademicYearID,
+		)
+	}
+	if params.RestrictToTeacher != nil {
+		baseStudentQuery = baseStudentQuery.Where(
+			"EXISTS (SELECT 1 FROM schedules sc_t WHERE sc_t.class_id = students.class_id AND sc_t.teacher_id = ?)",
+			*params.RestrictToTeacher,
+		)
 	}
 
 	var total int64
@@ -381,6 +395,13 @@ func (r *StudentAttendanceRepository) RecapByStudents(params StudentAttendanceLi
 
 	dateFromStr := params.DateFrom.Format("2006-01-02")
 	dateToStr := params.DateTo.Format("2006-01-02")
+
+	scheduleJoin := `LEFT JOIN schedules sch ON sch.class_id = students.class_id AND sch.date >= ?::date AND sch.date <= ?::date`
+	joinArgs := []interface{}{dateFromStr, dateToStr}
+	if params.RestrictToTeacher != nil {
+		scheduleJoin += ` AND sch.teacher_id = ?`
+		joinArgs = append(joinArgs, *params.RestrictToTeacher)
+	}
 
 	var rows []StudentRecapRow
 	selectSQL := `
@@ -421,7 +442,7 @@ func (r *StudentAttendanceRepository) RecapByStudents(params StudentAttendanceLi
 
 	q := baseStudentQuery.
 		Select(selectSQL, dateFromStr, dateToStr).
-		Joins(`LEFT JOIN schedules sch ON sch.class_id = students.class_id AND sch.date >= ?::date AND sch.date <= ?::date`, dateFromStr, dateToStr).
+		Joins(scheduleJoin, joinArgs...).
 		Joins(`LEFT JOIN student_attendances sa ON sa.schedule_id = sch.id AND sa.student_id = students.id`).
 		Group("students.id, students.user_id, users.name, students.nisn, classes.id, classes.name, classes.academic_year_id").
 		Order("classes.name ASC, users.name ASC, students.id ASC")
@@ -659,6 +680,9 @@ func (r *StudentAttendanceRepository) ListPermissionLetters(params PermissionLet
 		} else if params.StudentID != nil {
 			query = query.Where("permission_letters.student_id = ?", *params.StudentID)
 		}
+		if params.RestrictToUploadedBy != nil {
+			query = query.Where("permission_letters.uploaded_by = ?", *params.RestrictToUploadedBy)
+		}
 		if len(params.RestrictToClassIDs) > 0 {
 			query = query.Where("students.class_id IN ?", params.RestrictToClassIDs)
 		}
@@ -802,6 +826,9 @@ func (r *StudentAttendanceRepository) ListAlphaWarnings(params AlphaWarningListP
 			query = query.Where("alpha_warning_logs.student_id = ?", *params.RestrictToStudent)
 		} else if params.StudentID != nil {
 			query = query.Where("alpha_warning_logs.student_id = ?", *params.StudentID)
+		}
+		if params.RestrictToUploadedBy != nil {
+			query = query.Where("permission_letters.uploaded_by = ?", *params.RestrictToUploadedBy)
 		}
 		if len(params.RestrictToClassIDs) > 0 {
 			query = query.Where("students.class_id IN ?", params.RestrictToClassIDs)

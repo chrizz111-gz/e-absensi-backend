@@ -68,6 +68,19 @@ func (s *AcademicYearService) List(ctx context.Context, filter dto.AcademicYearL
 	}, nil
 }
 
+// GetActive mengambil tahun ajaran yang sedang aktif (is_active = true).
+func (s *AcademicYearService) GetActive(ctx context.Context) (*dto.AcademicYearResponse, error) {
+	year, err := s.years.FindActive()
+	if err != nil {
+		if errors.Is(err, repositories.ErrNotFound) {
+			return nil, utils.ErrAcademicYearNotFound
+		}
+		return nil, utils.ErrInternal
+	}
+	resp := toAcademicYearResponse(year)
+	return &resp, nil
+}
+
 // Get mengambil detail satu tahun ajaran.
 func (s *AcademicYearService) Get(ctx context.Context, id int64) (*dto.AcademicYearResponse, error) {
 	year, err := s.years.FindByID(id)

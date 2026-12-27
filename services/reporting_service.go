@@ -279,8 +279,34 @@ func (s *ReportingService) RequestExport(ctx context.Context, actorID int64, can
 		if err != nil {
 			return nil, utils.ErrInternal
 		}
-		s.logExportAudit(ctx, actorID, ActionReportExportRequested, scope, platformScope, 0, "")
-		s.logExportAudit(ctx, actorID, ActionReportExportCompleted, scope, platformScope, 0, "")
+		now := s.now()
+		job := models.ExportJob{
+			RequestedByUserID: &actorID,
+			Scope:             scope,
+			PlatformScope:     platformScope,
+			Filters:           filtersBytes,
+			Status:            models.ExportStatusProcessing,
+			CreatedAt:         now,
+		}
+		if err := s.db.WithContext(ctx).Create(&job).Error; err == nil {
+			if mkErr := os.MkdirAll(exportStorageDir, 0o755); mkErr == nil {
+				filePath := filepath.Join(exportStorageDir, fmt.Sprintf("export_%d.xlsx", job.ID))
+				if writeErr := os.WriteFile(filePath, content, 0o644); writeErr == nil {
+					completedAt := s.now()
+					expiresAt := completedAt.Add(exportLinkTTL)
+					_ = s.db.WithContext(ctx).Model(&models.ExportJob{}).
+						Where("id = ?", job.ID).
+						Updates(map[string]interface{}{
+							"status":       models.ExportStatusCompleted,
+							"file_url":     filePath,
+							"expires_at":   expiresAt,
+							"completed_at": completedAt,
+						}).Error
+					s.logExportAudit(ctx, actorID, ActionReportExportRequested, scope, platformScope, job.ID, "")
+					s.logExportAudit(ctx, actorID, ActionReportExportCompleted, scope, platformScope, job.ID, "")
+				}
+			}
+		}
 		return &ExportExecutionResult{
 			IsAsync:     false,
 			FileContent: content,

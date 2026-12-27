@@ -228,6 +228,10 @@ func (s *ScheduleService) expandTemplateSchedulesTx(
 // regenerateDateTx membuat ulang jadwal pelajaran untuk satu tanggal dari
 // seluruh pola aktif pada tahun ajaran/semester yang mencakup tanggal itu.
 func (s *ScheduleService) regenerateDateTx(ctx context.Context, tx *gorm.DB, date time.Time, actorID int64) (int64, error) {
+	today := truncateDate(s.now().In(jakartaLocation()))
+	if truncateDate(date).Before(today) {
+		return 0, nil
+	}
 	txYears := s.years.WithTx(tx)
 	year, err := txYears.FindContainingDate(date)
 	if err != nil {

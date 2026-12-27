@@ -46,10 +46,10 @@ type SubmitScheduleAttendancesRequest struct {
 
 // StudentSummary adalah ringkasan siswa pada data absensi/izin/surat.
 type StudentSummary struct {
-	ID       int64  `json:"id"`
-	UserID   int64  `json:"user_id"`
+	ID       int64  `json:"id,omitempty"`
+	UserID   int64  `json:"user_id,omitempty"`
 	Name     string `json:"name"`
-	NISN     string `json:"nisn"`
+	NISN     string `json:"nisn,omitempty"`
 	ClassID  *int64 `json:"class_id,omitempty"`
 	IsActive bool   `json:"is_active"`
 }
@@ -169,7 +169,7 @@ type ReviewLeaveRequestPayload struct {
 // pada tampilan kelas F5.9), Reason dan EvidenceFileURL dikosongkan (omitempty).
 type LeaveRequestResponse struct {
 	ID              int64                 `json:"id"`
-	StudentID       int64                 `json:"student_id"`
+	StudentID       int64                 `json:"student_id,omitempty"`
 	Student         *StudentSummary       `json:"student,omitempty"`
 	ClassID         int64                 `json:"class_id"`
 	Class           *ScheduleClassSummary `json:"class,omitempty"`

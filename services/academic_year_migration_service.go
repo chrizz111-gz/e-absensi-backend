@@ -165,6 +165,22 @@ func (s *AcademicYearMigrationService) Preview(ctx context.Context) (*dto.Migrat
 		return nil, utils.ErrInternal
 	}
 
+	var existingTargetYearID *int64
+	existingTargetClasses := make(map[string]bool)
+	if resp.TargetAcademicYearName != nil {
+		var targetAY models.AcademicYear
+		if err := s.db.Where("lower(name) = lower(?)", *resp.TargetAcademicYearName).First(&targetAY).Error; err == nil {
+			existingTargetYearID = &targetAY.ID
+			var existingNames []string
+			if err := s.db.Table("classes").Where("academic_year_id = ?", targetAY.ID).Pluck("name", &existingNames).Error; err == nil {
+				for _, n := range existingNames {
+					existingTargetClasses[strings.ToLower(strings.TrimSpace(n))] = true
+				}
+			}
+		}
+	}
+	_ = existingTargetYearID
+
 	promotedCount := 0
 	graduatedCount := 0
 	createdClassesCount := 0
@@ -186,8 +202,12 @@ func (s *AcademicYearMigrationService) Preview(ctx context.Context) (*dto.Migrat
 			status := "auto"
 			if !ok {
 				status = "manual_required"
+			} else if existingTargetClasses[strings.ToLower(strings.TrimSpace(newName))] {
+				status = "existing_target"
 			}
-			createdClassesCount++
+			if status != "existing_target" {
+				createdClassesCount++
+			}
 			resp.ClassMappings = append(resp.ClassMappings, dto.MigrationClassMappingItem{
 				OldClassID:   c.ID,
 				OldClassName: c.Name,
@@ -213,11 +233,23 @@ func (s *AcademicYearMigrationService) Preview(ctx context.Context) (*dto.Migrat
 
 // Run mengeksekusi migrasi semester / kenaikan kelas secara atomik (F10.1).
 func (s *AcademicYearMigrationService) Run(ctx context.Context, actorID int64, req dto.MigrationRunRequest) (*dto.MigrationRecordResponse, error) {
+	reqType := strings.TrimSpace(req.MigrationType)
+	if reqType != models.MigrationTypeNextSemester && reqType != models.MigrationTypeGradePromotion {
+		return nil, validationError("migration_type", utils.FieldInvalidStatus, "migration_type harus next_semester atau grade_promotion")
+	}
+	if req.FromAcademicYearID <= 0 {
+		return nil, validationError("from_academic_year_id", utils.FieldRequired, "from_academic_year_id wajib diisi")
+	}
+
 	now := s.now().In(jakartaLocation())
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
 	var migrationID int64
 
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// Gunakan konteks independen agar koneksi HTTP yang terputus tidak membatalkan transaksi migrasi (No. 21).
+	txCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	err := s.db.WithContext(txCtx).Transaction(func(tx *gorm.DB) error {
 		var acquired bool
 		if err := tx.Raw("SELECT pg_try_advisory_xact_lock(?)", migrationAdvisoryLockID).Scan(&acquired).Error; err != nil {
 			return utils.ErrInternal
@@ -247,6 +279,17 @@ func (s *AcademicYearMigrationService) Run(ctx context.Context, actorID int64, r
 				return utils.ErrAcademicYearNotFound
 			}
 			return utils.ErrInternal
+		}
+
+		if req.FromAcademicYearID != activeYear.ID {
+			return utils.ErrStaleData.WithMessage("Tahun ajaran aktif telah berubah, silakan muat ulang preview migrasi")
+		}
+		expectedType := models.MigrationTypeNextSemester
+		if activeYear.Semester == 2 {
+			expectedType = models.MigrationTypeGradePromotion
+		}
+		if reqType != expectedType {
+			return utils.ErrStaleData.WithMessage("Jenis migrasi tidak sesuai dengan semester aktif saat ini, silakan muat ulang preview migrasi")
 		}
 
 		// Case 1: Semester 1 -> Semester 2 (tanpa perubahan kelas/siswa).
@@ -285,7 +328,7 @@ func (s *AcademicYearMigrationService) Run(ctx context.Context, actorID int64, r
 				"from_semester":         1,
 				"to_semester":           2,
 			})
-			return s.audit.LogTx(ctx, tx, AuditEvent{
+			return s.audit.LogTx(txCtx, tx, AuditEvent{
 				ActorID:           actorID,
 				TargetType:        TargetTypeAcademicYear,
 				TargetID:          activeYear.ID,
@@ -321,18 +364,38 @@ func (s *AcademicYearMigrationService) Run(ctx context.Context, actorID int64, r
 			return utils.ErrInternal
 		}
 
-		newYear := models.AcademicYear{
-			Name:      targetYearName,
-			Semester:  1,
-			StartDate: today,
-			EndDate:   nil,
-			IsActive:  true,
-			UpdatedAt: now,
-		}
-		if err := tx.Create(&newYear).Error; err != nil {
-			if isUniqueViolation(err) {
-				return utils.ErrAcademicYearAlreadyExists
+		var newYear models.AcademicYear
+		findNewErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("lower(name) = lower(?)", targetYearName).
+			First(&newYear).Error
+		if findNewErr == nil {
+			if err := tx.Model(&models.AcademicYear{}).
+				Where("id = ?", newYear.ID).
+				Updates(map[string]interface{}{
+					"is_active":  true,
+					"semester":   int16(1),
+					"updated_at": now,
+				}).Error; err != nil {
+				return utils.ErrInternal
 			}
+			newYear.IsActive = true
+			newYear.Semester = 1
+		} else if errors.Is(findNewErr, gorm.ErrRecordNotFound) {
+			newYear = models.AcademicYear{
+				Name:      targetYearName,
+				Semester:  1,
+				StartDate: today,
+				EndDate:   nil,
+				IsActive:  true,
+				UpdatedAt: now,
+			}
+			if err := tx.Create(&newYear).Error; err != nil {
+				if isUniqueViolation(err) {
+					return utils.ErrAcademicYearAlreadyExists
+				}
+				return utils.ErrInternal
+			}
+		} else {
 			return utils.ErrInternal
 		}
 
@@ -522,12 +585,12 @@ func (s *AcademicYearMigrationService) Run(ctx context.Context, actorID int64, r
 
 		// 6. Catat academic_year_migrations & activity_logs.
 		notesRaw, _ := json.Marshal(map[string]interface{}{
-			"skipped_existing_classes":      skippedExisting,
-			"manual_class_name_overrides":   manualOverridesNote,
-			"deactivated_old_classes_count": deactivatedOldClassesCount,
+			"skipped_existing_classes":       skippedExisting,
+			"manual_class_name_overrides":    manualOverridesNote,
+			"deactivated_old_classes_count":  deactivatedOldClassesCount,
 			"revoked_wali_kelas_roles_count": revokedWaliCount,
-			"reset_siswa_inti_count":        resetSiswaIntiCount,
-			"cooldown_override_used":        cooldownUsed,
+			"reset_siswa_inti_count":         resetSiswaIntiCount,
+			"cooldown_override_used":         cooldownUsed,
 		})
 		mig := models.AcademicYearMigration{
 			Type:                   models.MigrationTypeGradePromotion,

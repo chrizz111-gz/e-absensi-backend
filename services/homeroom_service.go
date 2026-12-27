@@ -81,6 +81,13 @@ func (s *HomeroomService) AssignWaliKelas(ctx context.Context, actorID, classID 
 		if !classObj.IsActive {
 			return utils.ErrClassInactive
 		}
+		var ayActive bool
+		if err := tx.Table("academic_years").Select("is_active").Where("id = ?", classObj.AcademicYearID).Scan(&ayActive).Error; err != nil {
+			return utils.ErrInternal
+		}
+		if !ayActive {
+			return utils.ErrClassInactive.WithMessage("Wali Kelas tidak dapat diubah pada kelas di tahun ajaran nonaktif")
+		}
 
 		waliRole, err := txRoles.FindByName(models.RoleWaliKelas)
 		if err != nil {

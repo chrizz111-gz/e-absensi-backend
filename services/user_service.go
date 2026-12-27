@@ -141,6 +141,7 @@ func (s *UserService) Get(ctx context.Context, userID int64) (*dto.UserAdminResp
 		user.NISN = &nisn
 	}
 	resp := toUserAdminResponse(user, roles)
+	resp.ScheduledCount, resp.HasHistory = s.loadUserSafetyMeta(ctx, userID)
 	return &resp, nil
 }
 
@@ -863,6 +864,33 @@ func countActiveAdmins(admins []repositories.AdminLock) int {
 
 // toUserAdminResponse memetakan model ke DTO admin yang tidak membocorkan
 // password_hash/google_id.
+func (s *UserService) loadUserSafetyMeta(ctx context.Context, userID int64) (int64, bool) {
+	var scheduledCount int64
+	today := s.now().In(jakartaLocation()).Format("2006-01-02")
+	_ = s.db.WithContext(ctx).Table("schedules sc").
+		Joins("JOIN teachers t ON t.id = sc.teacher_id").
+		Joins("JOIN classes c ON c.id = sc.class_id").
+		Joins("JOIN academic_years ay ON ay.id = c.academic_year_id").
+		Where("t.user_id = ? AND ay.is_active = true AND sc.date >= ?", userID, today).
+		Count(&scheduledCount).Error
+
+	var hasHistory bool
+	var hist int64
+	_ = s.db.WithContext(ctx).Raw(`
+		SELECT CASE WHEN
+			EXISTS (SELECT 1 FROM schedules sc JOIN teachers t ON t.id = sc.teacher_id WHERE t.user_id = ?)
+			OR EXISTS (SELECT 1 FROM teacher_attendances ta JOIN teachers t ON t.id = ta.confirmed_teacher_id WHERE t.user_id = ?)
+			OR EXISTS (SELECT 1 FROM teaching_journals tj JOIN teachers t ON t.id = tj.filled_by_teacher_id WHERE t.user_id = ?)
+			OR EXISTS (SELECT 1 FROM student_attendances sa WHERE sa.created_by = ? OR sa.updated_by = ?)
+			OR EXISTS (SELECT 1 FROM activity_attendances aa WHERE aa.recorded_by = ?)
+			OR EXISTS (SELECT 1 FROM permission_letters pl WHERE pl.uploaded_by = ?)
+			OR EXISTS (SELECT 1 FROM classes c WHERE c.wali_kelas_user_id = ?)
+		THEN 1 ELSE 0 END
+	`, userID, userID, userID, userID, userID, userID, userID, userID).Scan(&hist).Error
+	hasHistory = hist > 0
+	return scheduledCount, hasHistory
+}
+
 func (s *UserService) loadStudentNISNs(userIDs []int64) map[int64]string {
 	out := make(map[int64]string)
 	if len(userIDs) == 0 {

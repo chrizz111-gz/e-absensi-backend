@@ -171,6 +171,7 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				middlewares.RequirePermission(db, models.PermissionAcademicYearView),
 				academicYearController.List,
 			)
+			academicYears.GET("/active", academicYearController.GetActive)
 			academicYears.GET("/:id",
 				middlewares.RequirePermission(db, models.PermissionAcademicYearView),
 				academicYearController.Get,

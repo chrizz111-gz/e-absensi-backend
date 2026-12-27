@@ -37,8 +37,70 @@ func (s *ScheduleService) ListSchoolActivities(ctx context.Context, filter dto.S
 		return nil, utils.ErrInternal
 	}
 	respItems := make([]dto.SchoolActivityResponse, 0, len(items))
+	actIDs := make([]int64, 0, len(items))
 	for i := range items {
-		respItems = append(respItems, toSchoolActivityResponse(&items[i]))
+		actIDs = append(actIDs, items[i].ID)
+	}
+	fromScheduleSet := make(map[int64]bool)
+	filledCountByAct := make(map[int64]int64)
+	totalStudentsByAct := make(map[int64]int64)
+	if len(actIDs) > 0 {
+		var linkedIDs []int64
+		_ = s.db.WithContext(ctx).Table("schedules").
+			Where("school_activity_id IN ?", actIDs).
+			Distinct("school_activity_id").
+			Pluck("school_activity_id", &linkedIDs).Error
+		for _, id := range linkedIDs {
+			fromScheduleSet[id] = true
+		}
+
+		var filledRows []struct {
+			ActivityID int64 `gorm:"column:school_activity_id"`
+			Total      int64 `gorm:"column:total"`
+		}
+		_ = s.db.WithContext(ctx).Table("activity_attendances").
+			Select("school_activity_id, COUNT(*) AS total").
+			Where("school_activity_id IN ?", actIDs).
+			Group("school_activity_id").
+			Scan(&filledRows).Error
+		for _, r := range filledRows {
+			filledCountByAct[r.ActivityID] = r.Total
+		}
+
+		var targetRows []struct {
+			ActivityID int64 `gorm:"column:school_activity_id"`
+			Total      int64 `gorm:"column:total"`
+		}
+		_ = s.db.WithContext(ctx).Table("school_activity_classes sac").
+			Select("sac.school_activity_id, COUNT(st.id) AS total").
+			Joins("JOIN students st ON st.class_id = sac.class_id").
+			Joins("JOIN users u ON u.id = st.user_id AND u.is_active = true").
+			Where("sac.school_activity_id IN ?", actIDs).
+			Group("sac.school_activity_id").
+			Scan(&targetRows).Error
+		for _, r := range targetRows {
+			totalStudentsByAct[r.ActivityID] = r.Total
+		}
+	}
+
+	for i := range items {
+		r := toSchoolActivityResponse(&items[i])
+		if fromScheduleSet[r.ID] {
+			r.Source = "from_schedules"
+		} else {
+			r.Source = "manual"
+		}
+		filled := filledCountByAct[r.ID]
+		target := totalStudentsByAct[r.ID]
+		switch {
+		case filled == 0:
+			r.AttendanceStatus = "belum_diisi"
+		case target > 0 && filled >= target:
+			r.AttendanceStatus = "selesai"
+		default:
+			r.AttendanceStatus = "sebagian"
+		}
+		respItems = append(respItems, r)
 	}
 	return &dto.SchoolActivityListResponse{
 		Items:    respItems,
@@ -176,6 +238,8 @@ func (s *ScheduleService) CreateSchoolActivity(ctx context.Context, actorID int6
 // menjadi pelajaran bila belum ada absensi kegiatan.
 func (s *ScheduleService) DeleteSchoolActivity(ctx context.Context, actorID, id int64) (*dto.DeleteSchoolActivityResponse, error) {
 	var reverted int64
+	var actName, actDate string
+	var classIDs []int64
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txActivities := s.activities.WithTx(tx)
 		locked, err := txActivities.FindByIDForUpdate(id)
@@ -193,9 +257,22 @@ func (s *ScheduleService) DeleteSchoolActivity(ctx context.Context, actorID, id 
 			return utils.ErrSchoolActivityInUse
 		}
 
+		actName = locked.Name
+		actDate = locked.Date.Format(dateFormatYYYYMMDD)
+		if err := tx.Table("school_activity_classes").
+			Where("school_activity_id = ?", id).
+			Pluck("class_id", &classIDs).Error; err != nil {
+			return err
+		}
+
 		reverted, err = s.schedules.WithTx(tx).RevertActivitySchedules(id)
 		if err != nil {
 			return err
+		}
+		if s.notifier != nil {
+			if err := s.notifier.DeleteSchoolActivityNotificationsTx(tx, id); err != nil {
+				return err
+			}
 		}
 		if _, err := txActivities.Delete(id); err != nil {
 			return err
@@ -222,12 +299,7 @@ func (s *ScheduleService) DeleteSchoolActivity(ctx context.Context, actorID, id 
 		return nil, utils.ErrInternal
 	}
 	if s.notifier != nil {
-		var act models.SchoolActivity
-		var cIDs []int64
-		if err := s.db.First(&act, "id = ?", id).Error; err == nil {
-			_ = s.db.Table("school_activity_classes").Where("school_activity_id = ?", id).Pluck("class_id", &cIDs).Error
-			s.notifier.NotifySchoolActivity(id, act.Date.Format(dateFormatYYYYMMDD), act.Name, cIDs, true)
-		}
+		s.notifier.NotifySchoolActivity(id, actDate, actName, classIDs, true)
 	}
 	return &dto.DeleteSchoolActivityResponse{ID: id, RevertedSchedules: reverted}, nil
 }

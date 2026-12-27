@@ -71,9 +71,11 @@ func (s *DashboardService) GetSummary(ctx context.Context, actorRoles []string) 
 		if isAdminOrKurikulum {
 			var unconfirmed int64
 			if resp.TodayHoliday == nil {
+				nowTimeStr := now.Format("15:04:05")
 				if err := s.db.WithContext(ctx).Table("schedules sc").
 					Joins("LEFT JOIN teacher_attendances ta ON ta.schedule_id = sc.id").
-					Where("sc.date = ? AND sc.type = ? AND (ta.id IS NULL OR ta.status = ?)", todayStr, models.ScheduleTypeLesson, models.TeacherAttendanceStatusTidakHadir).
+					Where("sc.date = ? AND sc.type = ? AND sc.start_time <= ?::time AND ta.id IS NULL", todayStr, models.ScheduleTypeLesson, nowTimeStr).
+					Distinct("sc.teacher_id").
 					Count(&unconfirmed).Error; err != nil {
 					return nil, utils.ErrInternal
 				}
