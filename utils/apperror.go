@@ -94,9 +94,10 @@ var (
 	ErrAccountTypeNotEditable = NewAppError(http.StatusUnprocessableEntity, CodeAccountTypeNotEditable, "Data akun siswa dikelola di Data Master Siswa")
 
 	// Epic 3 - Master Data Management
-	ErrAcademicYearNotFound      = NewAppError(http.StatusNotFound, CodeAcademicYearNotFound, "Tahun ajaran tidak ditemukan")
-	ErrAcademicYearInUse         = NewAppError(http.StatusConflict, CodeAcademicYearInUse, "Tahun ajaran tidak dapat dihapus karena sudah memiliki data kelas terkait")
-	ErrAcademicYearAlreadyExists = NewAppError(http.StatusConflict, CodeAcademicYearAlreadyExists, "Nama tahun ajaran sudah terdaftar")
+	ErrAcademicYearNotFound             = NewAppError(http.StatusNotFound, CodeAcademicYearNotFound, "Tahun ajaran tidak ditemukan")
+	ErrAcademicYearInUse                = NewAppError(http.StatusConflict, CodeAcademicYearInUse, "Tahun ajaran tidak dapat dihapus karena sudah memiliki data kelas terkait")
+	ErrAcademicYearAlreadyExists        = NewAppError(http.StatusConflict, CodeAcademicYearAlreadyExists, "Nama tahun ajaran sudah terdaftar")
+	ErrAcademicYearInactiveOrNoEndDate  = NewAppError(http.StatusUnprocessableEntity, CodeAcademicYearInactiveOrNoEndDate, "Tahun ajaran tidak aktif atau belum memiliki tanggal selesai (end_date)")
 	ErrSubjectNotFound           = NewAppError(http.StatusNotFound, CodeSubjectNotFound, "Mata pelajaran tidak ditemukan")
 	ErrSubjectInUse              = NewAppError(http.StatusConflict, CodeSubjectInUse, "Mata pelajaran tidak dapat dihapus karena sedang digunakan. Silakan nonaktifkan (is_active = false) mata pelajaran ini")
 	ErrSubjectAlreadyExists      = NewAppError(http.StatusConflict, CodeSubjectAlreadyExists, "Kode mata pelajaran sudah terdaftar")

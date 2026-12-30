@@ -20,8 +20,9 @@ type AcademicYearResponse struct {
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
 	Semester  int16     `json:"semester"`
-	StartDate string    `json:"start_date"`
-	EndDate   *string   `json:"end_date"`
+	StartDate          string    `json:"start_date"`
+	Semester2StartDate *string   `json:"semester_2_start_date"`
+	EndDate            *string   `json:"end_date"`
 	IsActive  bool      `json:"is_active"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -36,8 +37,9 @@ type AcademicYearListResponse struct {
 type CreateAcademicYearRequest struct {
 	Name      string  `json:"name" binding:"required,max=20"`
 	Semester  int16   `json:"semester" binding:"required"`
-	StartDate string  `json:"start_date" binding:"required"`
-	EndDate   *string `json:"end_date"`
+	StartDate          string  `json:"start_date" binding:"required"`
+	Semester2StartDate *string `json:"semester_2_start_date"`
+	EndDate            *string `json:"end_date"`
 	IsActive  *bool   `json:"is_active"`
 }
 
@@ -45,8 +47,10 @@ type CreateAcademicYearRequest struct {
 type UpdateAcademicYearRequest struct {
 	Name         *string    `json:"name"`
 	Semester     *int16     `json:"semester"`
-	StartDate    *string    `json:"start_date"`
-	EndDate      *string    `json:"end_date"`
+	StartDate                 *string    `json:"start_date"`
+	Semester2StartDate        *string    `json:"semester_2_start_date"`
+	ClearSemester2StartDate   bool       `json:"clear_semester_2_start_date"`
+	EndDate                   *string    `json:"end_date"`
 	ClearEndDate bool       `json:"clear_end_date"`
 	IsActive     *bool      `json:"is_active"`
 	UpdatedAt    *time.Time `json:"updated_at" binding:"required"`

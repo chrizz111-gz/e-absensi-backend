@@ -52,6 +52,9 @@ type MigrationRunRequest struct {
 	MigrationType           string                     `json:"migration_type" binding:"required"`
 	FromAcademicYearID      int64                      `json:"from_academic_year_id" binding:"required"`
 	NewAcademicYearName     string                     `json:"new_academic_year_name"`
+	NewStartDate            string                     `json:"new_start_date"`
+	NewSemester2StartDate   string                     `json:"new_semester_2_start_date"`
+	NewEndDate              string                     `json:"new_end_date"`
 	ClassNameOverrides      []ClassNameOverrideRequest `json:"class_name_overrides"`
 	ConfirmCooldownOverride bool                       `json:"confirm_cooldown_override"`
 }

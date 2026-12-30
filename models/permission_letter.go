@@ -19,6 +19,7 @@ type PermissionLetter struct {
 	ClassID         int64     `gorm:"column:class_id;not null" json:"class_id"`
 	Type            string    `gorm:"column:type;size:20;not null" json:"type"`
 	LetterDate      time.Time `gorm:"column:letter_date;type:date;not null" json:"letter_date"`
+	LeaveTime       *string   `gorm:"column:leave_time;type:time" json:"leave_time,omitempty"`
 	UploadedBy      int64     `gorm:"column:uploaded_by;not null" json:"uploaded_by"`
 	EvidenceFileURL string    `gorm:"column:evidence_file_url;size:1000;not null" json:"evidence_file_url"`
 	Note            *string   `gorm:"column:note;type:text" json:"note"`

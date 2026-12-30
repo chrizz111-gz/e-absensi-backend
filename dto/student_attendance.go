@@ -20,6 +20,7 @@ type AttendanceFormStudentItem struct {
 	LeaveRequestID         *int64     `json:"leave_request_id,omitempty"`
 	LeaveRequestStatus     *string    `json:"leave_request_status,omitempty"`
 	DispensationStatus     *string    `json:"dispensation_status,omitempty"`
+	LeaveTime              *string    `json:"leave_time,omitempty"`
 	UpdatedAt              *time.Time `json:"updated_at,omitempty"`
 }
 
@@ -40,9 +41,10 @@ type SubmitStudentAttendanceItem struct {
 	Note      *string `json:"note"`
 }
 
-// SubmitScheduleAttendancesRequest adalah payload POST /schedules/{id}/attendances (F5.1 & F5.2).
+// SubmitScheduleAttendancesRequest adalah payload POST /schedules/{id}/attendances (F5.1, F5.2, FP-06).
 type SubmitScheduleAttendancesRequest struct {
-	Items []SubmitStudentAttendanceItem `json:"items" binding:"required"`
+	Items            []SubmitStudentAttendanceItem `json:"items" binding:"required"`
+	CorrectionReason string                        `json:"correction_reason"`
 }
 
 // StudentSummary adalah ringkasan siswa pada data absensi/izin/surat.
@@ -152,10 +154,14 @@ type StudentAttendanceRecapResponse struct {
 	Meta     PaginationResponse            `json:"meta"`
 }
 
-// SubmitLeaveRequestPayload adalah payload untuk POST /leave-requests (F5.6).
+// SubmitLeaveRequestPayload adalah payload untuk POST /leave-requests (F5.6, FP-02, FP-03).
 type SubmitLeaveRequestPayload struct {
 	Type            string `json:"type" form:"type"`
 	Date            string `json:"date" form:"date"`
+	StartDate       string `json:"start_date" form:"start_date"`
+	EndDate         string `json:"end_date" form:"end_date"`
+	StartTime       string `json:"start_time" form:"start_time"`
+	EndTime         string `json:"end_time" form:"end_time"`
 	Reason          string `json:"reason" form:"reason"`
 	EvidenceFileURL string `json:"evidence_file_url" form:"evidence_file_url"`
 }
@@ -176,6 +182,9 @@ type LeaveRequestResponse struct {
 	Class           *ScheduleClassSummary `json:"class,omitempty"`
 	Type            string                `json:"type"`
 	Date            string                `json:"date"`
+	EndDate         *string               `json:"end_date,omitempty"`
+	StartTime       *string               `json:"start_time,omitempty"`
+	EndTime         *string               `json:"end_time,omitempty"`
 	Reason          string                `json:"reason,omitempty"`
 	EvidenceFileURL string                `json:"evidence_file_url,omitempty"`
 	Status          string                `json:"status"`
@@ -218,6 +227,7 @@ type UploadPermissionLetterPayload struct {
 	StudentID       int64   `json:"student_id" form:"student_id"`
 	Type            string  `json:"type" form:"type"`
 	LetterDate      string  `json:"letter_date" form:"letter_date"`
+	LeaveTime       string  `json:"leave_time" form:"leave_time"`
 	EvidenceFileURL string  `json:"evidence_file_url" form:"evidence_file_url"`
 	Note            *string `json:"note" form:"note"`
 }
@@ -230,6 +240,7 @@ type PermissionLetterResponse struct {
 	Student         *StudentSummary `json:"student,omitempty"`
 	Type            string          `json:"type"`
 	LetterDate      string          `json:"letter_date"`
+	LeaveTime       *string         `json:"leave_time,omitempty"`
 	UploadedBy      int64           `json:"uploaded_by"`
 	UploaderName    string          `json:"uploader_name,omitempty"`
 	EvidenceFileURL string          `json:"evidence_file_url"`

@@ -34,6 +34,9 @@ func (s *ScheduleService) PreviewTemplateImport(ctx context.Context, actorID int
 		}
 		return nil, utils.ErrInternal
 	}
+	if !year.IsActive || year.EndDate == nil {
+		return nil, utils.ErrAcademicYearInactiveOrNoEndDate
+	}
 	semester := semesterNumber(year)
 	now := s.now()
 

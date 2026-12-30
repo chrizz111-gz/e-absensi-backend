@@ -43,8 +43,8 @@ type ClassMemberItem struct {
 	StudentID         int64   `json:"student_id"`
 	UserID            int64   `json:"user_id"`
 	Name              string  `json:"name"`
-	Email             string  `json:"email"`
-	NISN              string  `json:"nisn"`
+	Email             *string `json:"email,omitempty"`
+	NISN              *string `json:"nisn,omitempty"`
 	SiswaIntiPosition *string `json:"siswa_inti_position"`
 	IsActive          bool    `json:"is_active"`
 }

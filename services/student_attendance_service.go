@@ -146,6 +146,17 @@ func (s *StudentAttendanceService) GetAttendanceForm(ctx context.Context, actorI
 		}
 	}
 
+	leaveTimeByStudent := make(map[int64]string)
+	if letterRows, lErr := s.attendances.FindPermissionLettersByClassAndDate(schedule.ClassID, schedule.ScheduleDate); lErr == nil {
+		for _, pl := range letterRows {
+			if pl.LeaveTime != nil && strings.TrimSpace(*pl.LeaveTime) != "" {
+				if _, exists := leaveTimeByStudent[pl.StudentID]; !exists {
+					leaveTimeByStudent[pl.StudentID] = normalizeTimeDB(*pl.LeaveTime)
+				}
+			}
+		}
+	}
+
 	studentItems := make([]dto.AttendanceFormStudentItem, 0, len(classStudents))
 	for _, st := range classStudents {
 		item := dto.AttendanceFormStudentItem{
@@ -158,6 +169,10 @@ func (s *StudentAttendanceService) GetAttendanceForm(ctx context.Context, actorI
 		if dStatus, hasDisp := dispByStudent[st.ID]; hasDisp {
 			stCopy := dStatus
 			item.DispensationStatus = &stCopy
+		}
+		if lt, hasLeaveTime := leaveTimeByStudent[st.ID]; hasLeaveTime {
+			ltCopy := lt
+			item.LeaveTime = &ltCopy
 		}
 
 		if lr, hasLeave := leaveByStudent[st.ID]; hasLeave {
@@ -243,7 +258,7 @@ func (s *StudentAttendanceService) submitScheduleAttendances(ctx context.Context
 		return nil, utils.ErrInternal
 	}
 
-	source, canSubmit, err := s.resolveScheduleFormAccess(actorID, actorRoles, schedule, teacherAtt, false)
+	source, canSubmit, err := s.resolveScheduleFormAccess(actorID, actorRoles, schedule, teacherAtt, !requireFallback && hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum))
 	if err != nil {
 		return nil, err
 	}
@@ -252,6 +267,11 @@ func (s *StudentAttendanceService) submitScheduleAttendances(ctx context.Context
 	}
 	if requireFallback && source != models.StudentAttendanceSourceFallbackWaliKelas {
 		return nil, utils.ErrForbidden.WithMessage("Endpoint fallback hanya dapat digunakan oleh Wali Kelas setelah jam pelajaran selesai tanpa kehadiran guru")
+	}
+
+	correctionReason := strings.TrimSpace(req.CorrectionReason)
+	if source == models.StudentAttendanceSourceManualEdit && correctionReason == "" {
+		return nil, validationError("correction_reason", utils.FieldRequired, "correction_reason wajib diisi untuk input absensi oleh Admin/Waka Kurikulum")
 	}
 
 	alreadySubmitted, err := s.attendances.HasManualChecklistSubmission(scheduleID)
@@ -381,13 +401,17 @@ func (s *StudentAttendanceService) submitScheduleAttendances(ctx context.Context
 			}
 		}
 
-		snapshot, err := marshalAuditSnapshot(map[string]interface{}{
+		snapshotData := map[string]interface{}{
 			"schedule_id":    schedule.ID,
 			"class_id":       schedule.ClassID,
 			"date":           schedule.ScheduleDate.Format(dateFormatYYYYMMDD),
 			"source":         source,
 			"recorded_count": len(affectedStudentIDs),
-		})
+		}
+		if correctionReason != "" {
+			snapshotData["correction_reason"] = correctionReason
+		}
+		snapshot, err := marshalAuditSnapshot(snapshotData)
 		if err != nil {
 			return utils.ErrInternal
 		}
@@ -443,6 +467,9 @@ func (s *StudentAttendanceService) resolveScheduleFormAccess(
 	if hasAnyRole(actorRoles, models.RoleGuruMapel) {
 		teacher, err := s.teachers.FindByUserID(actorID)
 		if err == nil && isConfirmedPresent && *teacherAtt.ConfirmedTeacherID == teacher.ID {
+			if !s.isWithinFallbackWindow(schedule) {
+				return "", false, utils.ErrFallbackWindowExpired
+			}
 			return models.StudentAttendanceSourceCeklisGuru, true, nil
 		}
 	}
@@ -467,8 +494,11 @@ func (s *StudentAttendanceService) resolveScheduleFormAccess(
 		}
 	}
 
-	// 3. Admin / Waka Kurikulum boleh melihat form dalam mode read-only bila allowReadOnlyAdmin = true.
+	// 3. Admin / Waka Kurikulum: dapat melihat form read-only, atau mengisi absensi terlewat > 7 hari / fallback (FP-06).
 	if allowReadOnlyAdmin && hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum) {
+		if !s.isWithinFallbackWindow(schedule) {
+			return models.StudentAttendanceSourceManualEdit, true, nil
+		}
 		mode := models.StudentAttendanceSourceCeklisGuru
 		if !isConfirmedPresent {
 			mode = models.StudentAttendanceSourceFallbackWaliKelas
@@ -951,20 +981,86 @@ func (s *StudentAttendanceService) SubmitLeaveRequest(ctx context.Context, actor
 	now := s.now().In(jakartaLocation())
 	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, jakartaLocation())
 
+	rawStart := strings.TrimSpace(req.Date)
+	if rawStart == "" {
+		rawStart = strings.TrimSpace(req.StartDate)
+	}
 	targetDate := todayDate
-	if strings.TrimSpace(req.Date) != "" {
-		parsedDate, err := parseDateField("date", req.Date)
+	if rawStart != "" {
+		parsedDate, err := parseDateField("date", rawStart)
 		if err != nil {
 			return nil, err
 		}
-		if !sameDate(parsedDate, todayDate) {
-			return nil, validationError("date", utils.FieldInvalidDate, "Pengajuan izin/sakit hanya dapat dilakukan untuk tanggal hari ini")
-		}
+		targetDate = parsedDate
 	}
 
-	// Batas waktu pengajuan pukul 09:00 WIB (sebelum 09:00:00).
-	if now.Hour() >= 9 {
-		return nil, utils.ErrLeaveRequestDeadlinePassed
+	var endDatePtr *time.Time
+	var startTimePtr, endTimePtr *string
+
+	if leaveType == models.LeaveRequestTypeIzin {
+		// FP-02: Izin boleh diajukan mulai H-1 (hari ini atau tanggal mendatang).
+		if targetDate.Before(todayDate) {
+			return nil, validationError("date", utils.FieldInvalidDate, "Pengajuan izin tidak boleh untuk tanggal yang sudah lewat")
+		}
+		if sameDate(targetDate, todayDate) && now.Hour() >= 9 {
+			return nil, utils.ErrLeaveRequestDeadlinePassed
+		}
+		stTrim := strings.TrimSpace(req.StartTime)
+		etTrim := strings.TrimSpace(req.EndTime)
+		if stTrim != "" || etTrim != "" {
+			stNorm, okS := normalizeTimeHHMM(stTrim)
+			if !okS {
+				return nil, validationError("start_time", utils.FieldInvalidTime, "start_time harus berformat HH:MM")
+			}
+			etNorm, okE := normalizeTimeHHMM(etTrim)
+			if !okE {
+				return nil, validationError("end_time", utils.FieldInvalidTime, "end_time harus berformat HH:MM")
+			}
+			if stNorm >= etNorm {
+				return nil, validationError("end_time", utils.FieldInvalidTimeRange, "end_time harus lebih besar dari start_time")
+			}
+			stDB := stNorm + ":00"
+			etDB := etNorm + ":00"
+			startTimePtr = &stDB
+			endTimePtr = &etDB
+		}
+		if rawEnd := strings.TrimSpace(req.EndDate); rawEnd != "" {
+			parsedEnd, err := parseDateField("end_date", rawEnd)
+			if err != nil {
+				return nil, err
+			}
+			if parsedEnd.Before(targetDate) {
+				return nil, validationError("end_date", utils.FieldInvalidDateRange, "end_date tidak boleh lebih awal dari tanggal mulai")
+			}
+			endDatePtr = &parsedEnd
+		}
+	} else {
+		// FP-03: Sakit terkunci mulai hari ini, durasi inklusif maksimal 3 hari kalender.
+		if !sameDate(targetDate, todayDate) {
+			return nil, validationError("date", utils.FieldInvalidDate, "Pengajuan izin sakit harus dimulai pada tanggal hari ini")
+		}
+		if now.Hour() >= 9 {
+			return nil, utils.ErrLeaveRequestDeadlinePassed
+		}
+		endDate := targetDate
+		if rawEnd := strings.TrimSpace(req.EndDate); rawEnd != "" {
+			parsedEnd, err := parseDateField("end_date", rawEnd)
+			if err != nil {
+				return nil, err
+			}
+			if parsedEnd.Before(targetDate) {
+				return nil, validationError("end_date", utils.FieldInvalidDateRange, "end_date tidak boleh lebih awal dari tanggal mulai")
+			}
+			endDate = parsedEnd
+		}
+		inclusiveDays := int(endDate.Sub(targetDate).Hours()/24) + 1
+		if inclusiveDays > 3 {
+			return nil, validationError("end_date", utils.FieldInvalidDateRange, "Pengajuan izin sakit maksimal 3 hari berturut-turut")
+		}
+		if !sameDate(endDate, targetDate) {
+			endCopy := endDate
+			endDatePtr = &endCopy
+		}
 	}
 
 	// F5.6: Pengajuan hanya dapat dilakukan bila ada jadwal KBM aktif atau
@@ -1003,6 +1099,9 @@ func (s *StudentAttendanceService) SubmitLeaveRequest(ctx context.Context, actor
 		ClassID:         *student.ClassID,
 		Type:            leaveType,
 		Date:            targetDate,
+		EndDate:         endDatePtr,
+		StartTime:       startTimePtr,
+		EndTime:         endTimePtr,
 		Reason:          reason,
 		EvidenceFileURL: evidenceURL,
 		Status:          models.LeaveRequestStatusDraft,
@@ -1105,33 +1204,44 @@ func (s *StudentAttendanceService) reviewLeaveRequest(ctx context.Context, actor
 			return utils.ErrInternal
 		}
 
-		lessonSchedules, err := txAtt.FindLessonSchedulesByClassAndDate(locked.ClassID, locked.Date)
-		if err != nil {
-			return utils.ErrInternal
-		}
-
 		attendanceStatus := locked.Type // izin atau sakit jika disetujui
 		if decision == models.LeaveRequestStatusDitolak {
 			attendanceStatus = models.StudentAttendanceStatusAlpha
 		}
 
-		for _, sched := range lessonSchedules {
-			rec := &models.StudentAttendance{
-				ScheduleID: sched.ID,
-				StudentID:  locked.StudentID,
-				Status:     attendanceStatus,
-				Source:     models.StudentAttendanceSourceAutoFromLeaveRequest,
-				CreatedBy:  actorID,
-				UpdatedBy:  actorID,
-				UpdatedAt:  now,
-			}
-			if err := txAtt.UpsertStudentAttendanceFromLeave(rec); err != nil {
-				return err
-			}
+		endDate := locked.Date
+		if locked.EndDate != nil && locked.EndDate.After(locked.Date) {
+			endDate = *locked.EndDate
 		}
 
-		if err := s.recomputeStudentAlphaOnDateTx(ctx, tx, locked.StudentID, locked.ClassID, classObj.AcademicYearID, locked.Date, now); err != nil {
-			return err
+		totalAutoFilled := 0
+		for d := locked.Date; !d.After(endDate); d = d.AddDate(0, 0, 1) {
+			lessonSchedules, err := txAtt.FindLessonSchedulesByClassAndDate(locked.ClassID, d)
+			if err != nil {
+				return err
+			}
+			for _, sched := range lessonSchedules {
+				if !scheduleOverlapsLeaveTime(sched, locked.StartTime, locked.EndTime) {
+					continue
+				}
+				rec := &models.StudentAttendance{
+					ScheduleID: sched.ID,
+					StudentID:  locked.StudentID,
+					Status:     attendanceStatus,
+					Source:     models.StudentAttendanceSourceAutoFromLeaveRequest,
+					CreatedBy:  actorID,
+					UpdatedBy:  actorID,
+					UpdatedAt:  now,
+				}
+				if err := txAtt.UpsertStudentAttendanceFromLeave(rec); err != nil {
+					return err
+				}
+				totalAutoFilled++
+			}
+
+			if err := s.recomputeStudentAlphaOnDateTx(ctx, tx, locked.StudentID, locked.ClassID, classObj.AcademicYearID, d, now); err != nil {
+				return err
+			}
 		}
 
 		// Emit event internal LEAVE_REQUEST_APPROVED / LEAVE_REQUEST_REJECTED secara decoupled (Epic 8 F8.3).
@@ -1156,7 +1266,7 @@ func (s *StudentAttendanceService) reviewLeaveRequest(ctx context.Context, actor
 			"date":                    locked.Date.Format(dateFormatYYYYMMDD),
 			"status_before":           locked.Status,
 			"status_after":            decision,
-			"auto_filled_schedules":   len(lessonSchedules),
+			"auto_filled_schedules":   totalAutoFilled,
 			"auto_filled_with_status": attendanceStatus,
 		})
 		if err != nil {
@@ -1383,11 +1493,22 @@ func (s *StudentAttendanceService) UploadPermissionLetter(ctx context.Context, a
 		letterDate = parsedDate
 	}
 
+	var leaveTimePtr *string
+	if rawTime := strings.TrimSpace(req.LeaveTime); rawTime != "" {
+		ltNorm, ok := normalizeTimeHHMM(rawTime)
+		if !ok {
+			return nil, validationError("leave_time", utils.FieldInvalidTime, "leave_time harus berformat HH:MM")
+		}
+		ltDB := ltNorm + ":00"
+		leaveTimePtr = &ltDB
+	}
+
 	record := &models.PermissionLetter{
 		StudentID:       targetStudent.ID,
 		ClassID:         *targetStudent.ClassID,
 		Type:            letterType,
 		LetterDate:      letterDate,
+		LeaveTime:       leaveTimePtr,
 		UploadedBy:      actorID,
 		EvidenceFileURL: evidenceURL,
 		Note:            notePtr,
@@ -1404,6 +1525,8 @@ func (s *StudentAttendanceService) UploadPermissionLetter(ctx context.Context, a
 			"student_id":        record.StudentID,
 			"class_id":          *targetStudent.ClassID,
 			"type":              record.Type,
+			"letter_date":       record.LetterDate.Format(dateFormatYYYYMMDD),
+			"leave_time":        record.LeaveTime,
 			"uploaded_by":       record.UploadedBy,
 			"evidence_file_url": record.EvidenceFileURL,
 			"note":              record.Note,
@@ -2047,6 +2170,17 @@ func toStudentAttendanceResponse(rec *models.StudentAttendance) dto.StudentAtten
 	return resp
 }
 
+func scheduleOverlapsLeaveTime(sched models.Schedule, startTime, endTime *string) bool {
+	if startTime == nil || endTime == nil || strings.TrimSpace(*startTime) == "" || strings.TrimSpace(*endTime) == "" {
+		return true
+	}
+	sStart := normalizeTimeDB(sched.StartTime)
+	sEnd := normalizeTimeDB(sched.EndTime)
+	lStart := normalizeTimeDB(*startTime)
+	lEnd := normalizeTimeDB(*endTime)
+	return sStart < lEnd && sEnd > lStart
+}
+
 func isValidUploadedEvidencePath(raw string) bool {
 	if len(raw) == 0 || len(raw) > 1000 || !strings.HasPrefix(raw, "/uploads/") {
 		return false
@@ -2070,6 +2204,18 @@ func toLeaveRequestResponse(rec *models.LeaveRequest, maskSensitive bool) dto.Le
 		ReviewedBy: rec.ReviewedBy,
 		ReviewedAt: rec.ReviewedAt,
 		CreatedAt:  rec.CreatedAt,
+	}
+	if rec.EndDate != nil {
+		ed := rec.EndDate.Format(dateFormatYYYYMMDD)
+		resp.EndDate = &ed
+	}
+	if rec.StartTime != nil && strings.TrimSpace(*rec.StartTime) != "" {
+		st := normalizeTimeDB(*rec.StartTime)
+		resp.StartTime = &st
+	}
+	if rec.EndTime != nil && strings.TrimSpace(*rec.EndTime) != "" {
+		et := normalizeTimeDB(*rec.EndTime)
+		resp.EndTime = &et
 	}
 	if !maskSensitive {
 		resp.StudentID = rec.StudentID
@@ -2111,6 +2257,10 @@ func toPermissionLetterResponse(rec *models.PermissionLetter) dto.PermissionLett
 		EvidenceFileURL: rec.EvidenceFileURL,
 		Note:            rec.Note,
 		CreatedAt:       rec.CreatedAt,
+	}
+	if rec.LeaveTime != nil && strings.TrimSpace(*rec.LeaveTime) != "" {
+		lt := normalizeTimeDB(*rec.LeaveTime)
+		resp.LeaveTime = &lt
 	}
 	if rec.Student.ID > 0 {
 		resp.Student = &dto.StudentSummary{

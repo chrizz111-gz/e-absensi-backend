@@ -27,9 +27,10 @@ const (
 	CodeAccountTypeNotEditable = "ACCOUNT_TYPE_NOT_EDITABLE"
 
 	// Epic 3 - Master Data Management
-	CodeAcademicYearNotFound      = "ACADEMIC_YEAR_NOT_FOUND"
-	CodeAcademicYearInUse         = "ACADEMIC_YEAR_IN_USE"
-	CodeAcademicYearAlreadyExists = "ACADEMIC_YEAR_ALREADY_EXISTS"
+	CodeAcademicYearNotFound             = "ACADEMIC_YEAR_NOT_FOUND"
+	CodeAcademicYearInUse                = "ACADEMIC_YEAR_IN_USE"
+	CodeAcademicYearAlreadyExists        = "ACADEMIC_YEAR_ALREADY_EXISTS"
+	CodeAcademicYearInactiveOrNoEndDate  = "ACADEMIC_YEAR_INACTIVE_OR_NO_END_DATE"
 	CodeSubjectNotFound           = "SUBJECT_NOT_FOUND"
 	CodeSubjectInUse              = "SUBJECT_IN_USE"
 	CodeSubjectAlreadyExists      = "SUBJECT_ALREADY_EXISTS"

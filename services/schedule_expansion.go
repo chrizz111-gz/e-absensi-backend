@@ -94,14 +94,18 @@ func parseImportTime(raw string) (string, bool) {
 	return "", false
 }
 
-func yearEndDate(year *models.AcademicYear) time.Time {
-	if year == nil {
-		return time.Time{}
+func yearEndDate(year *models.AcademicYear) (time.Time, error) {
+	if year == nil || !year.IsActive || year.EndDate == nil {
+		return time.Time{}, utils.ErrAcademicYearInactiveOrNoEndDate
 	}
-	if year.EndDate != nil {
-		return truncateDate(*year.EndDate)
+	end := truncateDate(*year.EndDate)
+	if semesterNumber(year) == models.Semester1 && year.Semester2StartDate != nil {
+		sem1End := truncateDate(*year.Semester2StartDate).AddDate(0, 0, -1)
+		if sem1End.Before(end) {
+			end = sem1End
+		}
 	}
-	return truncateDate(year.StartDate).AddDate(1, 0, -1)
+	return end, nil
 }
 
 func truncateDate(value time.Time) time.Time {
@@ -113,8 +117,17 @@ func effectiveFromDate(raw *string, year *models.AcademicYear, now time.Time) (t
 	if year == nil {
 		return time.Time{}, time.Time{}, utils.ErrAcademicYearNotFound
 	}
+	end, err := yearEndDate(year)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
 	start := truncateDate(year.StartDate)
-	end := yearEndDate(year)
+	if semesterNumber(year) == models.Semester2 && year.Semester2StartDate != nil {
+		sem2Start := truncateDate(*year.Semester2StartDate)
+		if sem2Start.After(start) {
+			start = sem2Start
+		}
+	}
 
 	var from time.Time
 	if raw != nil && strings.TrimSpace(*raw) != "" {

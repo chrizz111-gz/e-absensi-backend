@@ -376,7 +376,10 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 				studentAttendanceController.GetAttendanceForm,
 			)
 			schedules.POST("/:id/attendances",
-				middlewares.RequirePermission(db, models.PermissionAttendanceInput),
+				middlewares.RequireAnyPermission(db,
+					models.PermissionAttendanceInput,
+					models.PermissionAttendanceUpdate,
+				),
 				studentAttendanceController.SubmitScheduleAttendances,
 			)
 			schedules.POST("/:id/attendances/fallback",

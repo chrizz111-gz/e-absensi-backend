@@ -114,16 +114,31 @@ func (s *AcademicYearService) Create(ctx context.Context, actorID int64, req dto
 		return nil, err
 	}
 
+	var sem2StartDate *time.Time
+	if req.Semester2StartDate != nil && strings.TrimSpace(*req.Semester2StartDate) != "" {
+		parsedSem2, err := parseDateField("semester_2_start_date", *req.Semester2StartDate)
+		if err != nil {
+			return nil, err
+		}
+		if parsedSem2.Before(startDate) {
+			return nil, validationError("semester_2_start_date", utils.FieldInvalidDateRange, "semester_2_start_date tidak boleh sebelum start_date")
+		}
+		sem2StartDate = &parsedSem2
+	}
+
 	var endDate *time.Time
 	if req.EndDate != nil && strings.TrimSpace(*req.EndDate) != "" {
 		parsedEnd, err := parseDateField("end_date", *req.EndDate)
 		if err != nil {
 			return nil, err
 		}
-		if parsedEnd.Before(startDate) {
-			return nil, validationError("end_date", utils.FieldInvalidDateRange, "end_date tidak boleh sebelum start_date")
+		if !parsedEnd.After(startDate) {
+			return nil, validationError("end_date", utils.FieldInvalidDateRange, "end_date harus setelah start_date")
 		}
 		endDate = &parsedEnd
+	}
+	if sem2StartDate != nil && endDate != nil && !sem2StartDate.Before(*endDate) {
+		return nil, validationError("semester_2_start_date", utils.FieldInvalidDateRange, "semester_2_start_date harus sebelum end_date")
 	}
 
 	exists, err := s.years.ExistsByName(name, 0)
@@ -140,11 +155,12 @@ func (s *AcademicYearService) Create(ctx context.Context, actorID int64, req dto
 	}
 
 	year := &models.AcademicYear{
-		Name:      name,
-		Semester:  req.Semester,
-		StartDate: startDate,
-		EndDate:   endDate,
-		IsActive:  isActive,
+		Name:               name,
+		Semester:           req.Semester,
+		StartDate:          startDate,
+		Semester2StartDate: sem2StartDate,
+		EndDate:            endDate,
+		IsActive:           isActive,
 	}
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -274,8 +290,39 @@ func (s *AcademicYearService) Update(ctx context.Context, actorID, id int64, req
 			}
 		}
 
-		if effectiveEnd != nil && effectiveEnd.Before(effectiveStart) {
-			return validationError("end_date", utils.FieldInvalidDateRange, "end_date tidak boleh sebelum start_date")
+		effectiveSem2 := year.Semester2StartDate
+		if req.ClearSemester2StartDate {
+			effectiveSem2 = nil
+			if year.Semester2StartDate != nil {
+				updates["semester_2_start_date"] = nil
+			}
+		} else if req.Semester2StartDate != nil {
+			trimmed := strings.TrimSpace(*req.Semester2StartDate)
+			if trimmed == "" {
+				effectiveSem2 = nil
+				if year.Semester2StartDate != nil {
+					updates["semester_2_start_date"] = nil
+				}
+			} else {
+				parsedSem2, err := parseDateField("semester_2_start_date", trimmed)
+				if err != nil {
+					return err
+				}
+				effectiveSem2 = &parsedSem2
+				if year.Semester2StartDate == nil || !sameDate(parsedSem2, *year.Semester2StartDate) {
+					updates["semester_2_start_date"] = parsedSem2
+				}
+			}
+		}
+
+		if effectiveEnd != nil && !effectiveEnd.After(effectiveStart) {
+			return validationError("end_date", utils.FieldInvalidDateRange, "end_date harus setelah start_date")
+		}
+		if effectiveSem2 != nil && effectiveSem2.Before(effectiveStart) {
+			return validationError("semester_2_start_date", utils.FieldInvalidDateRange, "semester_2_start_date tidak boleh sebelum start_date")
+		}
+		if effectiveSem2 != nil && effectiveEnd != nil && !effectiveSem2.Before(*effectiveEnd) {
+			return validationError("semester_2_start_date", utils.FieldInvalidDateRange, "semester_2_start_date harus sebelum end_date")
 		}
 
 		if req.IsActive != nil && *req.IsActive != year.IsActive {
@@ -383,19 +430,25 @@ func (s *AcademicYearService) Delete(ctx context.Context, actorID, id int64) err
 }
 
 func toAcademicYearResponse(year *models.AcademicYear) dto.AcademicYearResponse {
+	var sem2Str *string
+	if year.Semester2StartDate != nil {
+		formatted := year.Semester2StartDate.Format(dateFormatYYYYMMDD)
+		sem2Str = &formatted
+	}
 	var endStr *string
 	if year.EndDate != nil {
 		formatted := year.EndDate.Format(dateFormatYYYYMMDD)
 		endStr = &formatted
 	}
 	return dto.AcademicYearResponse{
-		ID:        year.ID,
-		Name:      year.Name,
-		Semester:  year.Semester,
-		StartDate: year.StartDate.Format(dateFormatYYYYMMDD),
-		EndDate:   endStr,
-		IsActive:  year.IsActive,
-		UpdatedAt: year.UpdatedAt,
+		ID:                 year.ID,
+		Name:               year.Name,
+		Semester:           year.Semester,
+		StartDate:          year.StartDate.Format(dateFormatYYYYMMDD),
+		Semester2StartDate: sem2Str,
+		EndDate:            endStr,
+		IsActive:           year.IsActive,
+		UpdatedAt:          year.UpdatedAt,
 	}
 }
 

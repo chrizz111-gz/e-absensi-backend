@@ -25,6 +25,9 @@ type LeaveRequest struct {
 	ClassID         int64      `gorm:"column:class_id;not null" json:"class_id"`
 	Type            string     `gorm:"column:type;size:10;not null" json:"type"`
 	Date            time.Time  `gorm:"column:date;type:date;not null" json:"date"`
+	EndDate         *time.Time `gorm:"column:end_date;type:date" json:"end_date,omitempty"`
+	StartTime       *string    `gorm:"column:start_time;type:time" json:"start_time,omitempty"`
+	EndTime         *string    `gorm:"column:end_time;type:time" json:"end_time,omitempty"`
 	Reason          string     `gorm:"column:reason;size:500;not null" json:"reason"`
 	EvidenceFileURL string     `gorm:"column:evidence_file_url;size:1000;not null" json:"evidence_file_url"`
 	Status          string     `gorm:"column:status;size:12;not null;default:draft" json:"status"`

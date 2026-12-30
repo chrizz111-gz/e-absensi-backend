@@ -279,6 +279,10 @@ func (ctrl *StudentAttendanceController) SubmitLeaveRequest(c *gin.Context) {
 	if strings.Contains(contentType, "multipart/form-data") {
 		payload.Type = strings.TrimSpace(c.PostForm("type"))
 		payload.Date = strings.TrimSpace(c.PostForm("date"))
+		payload.StartDate = strings.TrimSpace(c.PostForm("start_date"))
+		payload.EndDate = strings.TrimSpace(c.PostForm("end_date"))
+		payload.StartTime = strings.TrimSpace(c.PostForm("start_time"))
+		payload.EndTime = strings.TrimSpace(c.PostForm("end_time"))
 		payload.Reason = strings.TrimSpace(c.PostForm("reason"))
 		payload.EvidenceFileURL = strings.TrimSpace(c.PostForm("evidence_file_url"))
 
@@ -438,6 +442,7 @@ func (ctrl *StudentAttendanceController) UploadPermissionLetter(c *gin.Context) 
 		}
 		payload.Type = strings.TrimSpace(c.PostForm("type"))
 		payload.LetterDate = strings.TrimSpace(c.PostForm("letter_date"))
+		payload.LeaveTime = strings.TrimSpace(c.PostForm("leave_time"))
 		payload.EvidenceFileURL = strings.TrimSpace(c.PostForm("evidence_file_url"))
 		if rawNote := strings.TrimSpace(c.PostForm("note")); rawNote != "" {
 			payload.Note = &rawNote

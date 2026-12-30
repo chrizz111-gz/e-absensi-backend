@@ -182,10 +182,7 @@ func (s *ActivityAttendanceService) GetParticipants(ctx context.Context, actorID
 		attendanceByStudent[rec.StudentID] = rec
 	}
 
-	now := s.now().In(jakartaLocation())
-	today := journalDateOnly(now)
-	activityDate := journalDateOnly(activity.Date)
-	isSnapshot := (activityDate.Before(today) && len(existing) > 0) || !class.IsActive
+	isSnapshot := !class.IsActive
 
 	var students []models.Student
 	if isSnapshot {

@@ -340,6 +340,11 @@ func (s *AcademicYearMigrationService) Run(ctx context.Context, actorID int64, r
 		}
 
 		// Case 2: Semester 2 -> Tahun Ajaran Baru Semester 1 (Grade Promotion).
+		newStartDate, newSem2StartDate, newEndDate, err := parseGradePromotionDates(req)
+		if err != nil {
+			return err
+		}
+
 		targetYearName, ok := nextAcademicYearName(activeYear.Name)
 		if !ok {
 			targetYearName = strings.TrimSpace(req.NewAcademicYearName)
@@ -365,10 +370,12 @@ func (s *AcademicYearMigrationService) Run(ctx context.Context, actorID int64, r
 		}
 
 		var newYear models.AcademicYear
+		reusedExistingYear := false
 		findNewErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("lower(name) = lower(?)", targetYearName).
 			First(&newYear).Error
 		if findNewErr == nil {
+			reusedExistingYear = true
 			if err := tx.Model(&models.AcademicYear{}).
 				Where("id = ?", newYear.ID).
 				Updates(map[string]interface{}{
@@ -381,13 +388,16 @@ func (s *AcademicYearMigrationService) Run(ctx context.Context, actorID int64, r
 			newYear.IsActive = true
 			newYear.Semester = 1
 		} else if errors.Is(findNewErr, gorm.ErrRecordNotFound) {
+			sem2Copy := newSem2StartDate
+			endCopy := newEndDate
 			newYear = models.AcademicYear{
-				Name:      targetYearName,
-				Semester:  1,
-				StartDate: today,
-				EndDate:   nil,
-				IsActive:  true,
-				UpdatedAt: now,
+				Name:               targetYearName,
+				Semester:           1,
+				StartDate:          newStartDate,
+				Semester2StartDate: &sem2Copy,
+				EndDate:            &endCopy,
+				IsActive:           true,
+				UpdatedAt:          now,
 			}
 			if err := tx.Create(&newYear).Error; err != nil {
 				if isUniqueViolation(err) {
@@ -611,15 +621,19 @@ func (s *AcademicYearMigrationService) Run(ctx context.Context, actorID int64, r
 		migrationID = mig.ID
 
 		snap, _ := marshalAuditSnapshot(map[string]interface{}{
-			"migration_id":             mig.ID,
-			"type":                     mig.Type,
-			"from_academic_year_id":    activeYear.ID,
-			"to_academic_year_id":      newYear.ID,
-			"promoted_students_count":  mig.PromotedStudentsCount,
-			"graduated_students_count": mig.GraduatedStudentsCount,
-			"created_classes_count":    mig.CreatedClassesCount,
+			"migration_id":                  mig.ID,
+			"type":                          mig.Type,
+			"from_academic_year_id":         activeYear.ID,
+			"to_academic_year_id":           newYear.ID,
+			"reused_existing_academic_year": reusedExistingYear,
+			"new_start_date":                newStartDate.Format(dateFormatYYYYMMDD),
+			"new_semester_2_start_date":     newSem2StartDate.Format(dateFormatYYYYMMDD),
+			"new_end_date":                  newEndDate.Format(dateFormatYYYYMMDD),
+			"promoted_students_count":       mig.PromotedStudentsCount,
+			"graduated_students_count":      mig.GraduatedStudentsCount,
+			"created_classes_count":         mig.CreatedClassesCount,
 		})
-		return s.audit.LogTx(ctx, tx, AuditEvent{
+		return s.audit.LogTx(txCtx, tx, AuditEvent{
 			ActorID:           actorID,
 			TargetType:        TargetTypeAcademicYear,
 			TargetID:          newYear.ID,
@@ -922,6 +936,28 @@ func toMigrationRecordResponse(rec *models.AcademicYearMigration) dto.MigrationR
 		resp.ExecutedBy = dto.MigrationActorSummary{ID: rec.ExecutedByUserID}
 	}
 	return resp
+}
+
+func parseGradePromotionDates(req dto.MigrationRunRequest) (time.Time, time.Time, time.Time, error) {
+	newStartDate, err := parseDateField("new_start_date", req.NewStartDate)
+	if err != nil {
+		return time.Time{}, time.Time{}, time.Time{}, err
+	}
+	newSem2StartDate, err := parseDateField("new_semester_2_start_date", req.NewSemester2StartDate)
+	if err != nil {
+		return time.Time{}, time.Time{}, time.Time{}, err
+	}
+	newEndDate, err := parseDateField("new_end_date", req.NewEndDate)
+	if err != nil {
+		return time.Time{}, time.Time{}, time.Time{}, err
+	}
+	if !newSem2StartDate.After(newStartDate) {
+		return time.Time{}, time.Time{}, time.Time{}, validationError("new_semester_2_start_date", utils.FieldInvalidDateRange, "new_semester_2_start_date harus setelah new_start_date")
+	}
+	if !newEndDate.After(newSem2StartDate) {
+		return time.Time{}, time.Time{}, time.Time{}, validationError("new_end_date", utils.FieldInvalidDateRange, "new_end_date harus setelah new_semester_2_start_date")
+	}
+	return newStartDate, newSem2StartDate, newEndDate, nil
 }
 
 var _ = repositories.ErrNotFound

@@ -176,6 +176,7 @@ func (r *StudentAttendanceRepository) HasManualChecklistSubmission(scheduleID in
 		Where("schedule_id = ? AND source IN ?", scheduleID, []string{
 			models.StudentAttendanceSourceCeklisGuru,
 			models.StudentAttendanceSourceFallbackWaliKelas,
+			models.StudentAttendanceSourceManualEdit,
 		}).
 		Count(&count).Error
 	if err != nil {
@@ -673,6 +674,16 @@ func (r *StudentAttendanceRepository) FindPermissionLetterByID(id int64) (*model
 		return nil, err
 	}
 	return &rec, nil
+}
+
+// FindPermissionLettersByClassAndDate mengambil surat izin pulang/dispensasi untuk satu kelas pada tanggal tertentu (FP-08).
+func (r *StudentAttendanceRepository) FindPermissionLettersByClassAndDate(classID int64, date time.Time) ([]models.PermissionLetter, error) {
+	var items []models.PermissionLetter
+	err := r.db.
+		Where("class_id = ? AND letter_date = ?::date", classID, date.Format("2006-01-02")).
+		Order("created_at DESC, id DESC").
+		Find(&items).Error
+	return items, err
 }
 
 // ListPermissionLetters mengambil daftar surat izin berhalaman sesuai filter dan scoping (F5.8).

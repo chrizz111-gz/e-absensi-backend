@@ -375,12 +375,14 @@ func (s *HomeroomService) InviteStudent(ctx context.Context, actorID, classID in
 		}
 	}
 
+	emailCopy := invited.User.Email
+	nisnCopy := invited.NISN
 	return &dto.ClassMemberItem{
 		StudentID: invited.ID,
 		UserID:    invited.UserID,
 		Name:      invited.User.Name,
-		Email:     invited.User.Email,
-		NISN:      invited.NISN,
+		Email:     &emailCopy,
+		NISN:      &nisnCopy,
 		IsActive:  invited.User.IsActive,
 	}, nil
 }
@@ -623,11 +625,14 @@ func (s *HomeroomService) GetMembers(ctx context.Context, actorID int64, actorRo
 		return nil, utils.ErrInternal
 	}
 
+	canViewSensitive := false
 	allowed := false
 	if hasAnyRole(actorRoles, models.RoleAdmin, models.RoleWakaKurikulum, models.RoleWakaKesiswaan) {
 		allowed = true
+		canViewSensitive = true
 	} else if classObj.WaliKelasUserID != nil && *classObj.WaliKelasUserID == actorID {
 		allowed = true
+		canViewSensitive = true
 	} else if hasAnyRole(actorRoles, models.RoleSiswa, models.RoleSiswaInti) {
 		st, err := s.students.FindByUserID(actorID)
 		if err == nil && st.ClassID != nil && *st.ClassID == classID {
@@ -645,15 +650,20 @@ func (s *HomeroomService) GetMembers(ctx context.Context, actorID int64, actorRo
 
 	members := make([]dto.ClassMemberItem, 0, len(students))
 	for _, st := range students {
-		members = append(members, dto.ClassMemberItem{
+		item := dto.ClassMemberItem{
 			StudentID:         st.ID,
 			UserID:            st.UserID,
 			Name:              st.User.Name,
-			Email:             st.User.Email,
-			NISN:              st.NISN,
 			SiswaIntiPosition: st.SiswaIntiPosition,
 			IsActive:          st.User.IsActive,
-		})
+		}
+		if canViewSensitive {
+			emailCopy := st.User.Email
+			nisnCopy := st.NISN
+			item.Email = &emailCopy
+			item.NISN = &nisnCopy
+		}
+		members = append(members, item)
 	}
 
 	var wk *dto.ClassWaliKelasSummary
