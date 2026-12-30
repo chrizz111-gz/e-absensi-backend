@@ -124,6 +124,11 @@ const (
 	PermissionNotificationView     = "notification.view"
 	PermissionNotificationMarkRead = "notification.mark_read"
 
+	// Epic 5 - Dispensasi (051_dispensations.sql)
+	PermissionDispensationSubmit = "dispensation.submit"
+	PermissionDispensationReview = "dispensation.review"
+	PermissionDispensationView   = "dispensation.view"
+
 	// Epic 13 - Activity Logs
 	PermissionActivityLogView = "activity_log.view"
 )

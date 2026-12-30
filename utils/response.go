@@ -77,6 +77,10 @@ const (
 	CodeEvidenceFileInvalid         = "EVIDENCE_FILE_INVALID"
 	CodeStudentOutOfScope           = "STUDENT_OUT_OF_SCOPE"
 	CodePermissionLetterNotFound    = "PERMISSION_LETTER_NOT_FOUND"
+	CodeDispensationNotFound        = "DISPENSATION_NOT_FOUND"
+	CodeDispensationAlreadyActive   = "DISPENSATION_ALREADY_ACTIVE"
+	CodeDispensationAlreadyReviewed = "DISPENSATION_ALREADY_REVIEWED"
+	CodeDispensationDeadlinePassed  = "DISPENSATION_DEADLINE_PASSED"
 
 	// Epic 6 - Teacher Attendance & QR
 	CodeQRCodeExpired                    = "QR_CODE_EXPIRED"

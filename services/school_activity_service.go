@@ -469,6 +469,8 @@ func (s *ScheduleService) UpdateSchoolActivity(ctx context.Context, actorID, id 
 			return validationError("end_time", utils.FieldInvalidTimeRange, "start_time harus lebih awal dari end_time")
 		}
 
+		before := toSchoolActivityResponse(locked)
+
 		res := tx.Model(&models.SchoolActivity{}).
 			Where("id = ? AND updated_at = ?", id, locked.UpdatedAt).
 			Updates(map[string]interface{}{
@@ -483,7 +485,42 @@ func (s *ScheduleService) UpdateSchoolActivity(ctx context.Context, actorID, id 
 		if res.RowsAffected == 0 {
 			return utils.ErrStaleData
 		}
-		return nil
+
+		var updatedSchedulesCount int64
+		if normalizeTimeDB(newStart) != normalizeTimeDB(locked.StartTime) || normalizeTimeDB(newEnd) != normalizeTimeDB(locked.EndTime) {
+			schedRes := tx.Model(&models.Schedule{}).
+				Where("school_activity_id = ?", id).
+				Updates(map[string]interface{}{
+					"start_time": newStart,
+					"end_time":   newEnd,
+					"updated_at": now,
+				})
+			if schedRes.Error != nil {
+				if mapped := mapScheduleWriteError(schedRes.Error); mapped != nil {
+					return mapped
+				}
+				return utils.ErrInternal
+			}
+			updatedSchedulesCount = schedRes.RowsAffected
+		}
+
+		after := before
+		after.Name = newName
+		after.StartTime = normalizeTimeDB(newStart)
+		after.EndTime = normalizeTimeDB(newEnd)
+		after.UpdatedAt = now
+		snap, _ := marshalAuditSnapshot(map[string]interface{}{
+			"before":                  before,
+			"after":                   after,
+			"updated_schedules_count": updatedSchedulesCount,
+		})
+		return s.audit.LogTx(ctx, tx, AuditEvent{
+			ActorID:    actorID,
+			TargetType: TargetTypeSchoolActivity,
+			TargetID:   id,
+			Action:     ActionSchoolActivityUpdated,
+			Snapshot:   snap,
+		})
 	})
 	if err != nil {
 		if appErr := asAppError(err); appErr != nil {

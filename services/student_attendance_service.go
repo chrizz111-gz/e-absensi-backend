@@ -139,6 +139,13 @@ func (s *StudentAttendanceService) GetAttendanceForm(ctx context.Context, actorI
 		leaveByStudent[lr.StudentID] = lr
 	}
 
+	dispByStudent := make(map[int64]string)
+	if dispRows, dispErr := repositories.NewDispensationRepository(s.db).FindActiveByClassAndDate(schedule.ClassID, schedule.ScheduleDate); dispErr == nil {
+		for _, d := range dispRows {
+			dispByStudent[d.StudentID] = d.Status
+		}
+	}
+
 	studentItems := make([]dto.AttendanceFormStudentItem, 0, len(classStudents))
 	for _, st := range classStudents {
 		item := dto.AttendanceFormStudentItem{
@@ -147,6 +154,10 @@ func (s *StudentAttendanceService) GetAttendanceForm(ctx context.Context, actorI
 			Name:      st.User.Name,
 			NISN:      st.NISN,
 			Status:    models.StudentAttendanceStatusHadir,
+		}
+		if dStatus, hasDisp := dispByStudent[st.ID]; hasDisp {
+			stCopy := dStatus
+			item.DispensationStatus = &stCopy
 		}
 
 		if lr, hasLeave := leaveByStudent[st.ID]; hasLeave {

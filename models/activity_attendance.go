@@ -6,6 +6,7 @@ import "time"
 const (
 	ActivityAttendanceSourceManualWaliKelas      = "manual_wali_kelas"
 	ActivityAttendanceSourceAutoFromLeaveRequest = "auto_from_leave_request"
+	ActivityAttendanceSourceAutoFromDispensation = "auto_from_dispensation"
 	ActivityAttendanceSourceManualCorrection     = "manual_correction"
 )
 

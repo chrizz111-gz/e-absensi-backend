@@ -19,6 +19,7 @@ type AttendanceFormStudentItem struct {
 	IsLockedByLeaveRequest bool       `json:"is_locked_by_leave_request"`
 	LeaveRequestID         *int64     `json:"leave_request_id,omitempty"`
 	LeaveRequestStatus     *string    `json:"leave_request_status,omitempty"`
+	DispensationStatus     *string    `json:"dispensation_status,omitempty"`
 	UpdatedAt              *time.Time `json:"updated_at,omitempty"`
 }
 

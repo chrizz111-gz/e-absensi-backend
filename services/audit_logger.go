@@ -31,6 +31,7 @@ const (
 	TargetTypeStudentAttendance  = "STUDENT_ATTENDANCE"
 	TargetTypeLeaveRequest       = "LEAVE_REQUEST"
 	TargetTypePermissionLetter   = "PERMISSION_LETTER"
+	TargetTypeDispensation       = "DISPENSATION"
 	TargetTypeAlphaWarning       = "ALPHA_WARNING"
 	TargetTypeTeachingJournal    = "TEACHING_JOURNAL"
 	TargetTypeJournalReminder    = "JOURNAL_REMINDER"
@@ -93,6 +94,7 @@ const (
 	ActionSchoolHolidayDeleted        = "SCHOOL_HOLIDAY_DELETED"
 	ActionSchoolHolidaySynced         = "SCHOOL_HOLIDAY_SYNCED"
 	ActionSchoolActivityCreated       = "SCHOOL_ACTIVITY_CREATED"
+	ActionSchoolActivityUpdated       = "SCHOOL_ACTIVITY_UPDATED"
 	ActionSchoolActivityDeleted       = "SCHOOL_ACTIVITY_DELETED"
 
 	// Epic 5
@@ -102,6 +104,9 @@ const (
 	ActionLeaveRequestSubmitted    = "LEAVE_REQUEST_SUBMITTED"
 	ActionLeaveRequestApproved     = "LEAVE_REQUEST_APPROVED"
 	ActionLeaveRequestRejected     = "LEAVE_REQUEST_REJECTED"
+	ActionDispensationSubmitted    = "DISPENSATION_SUBMITTED"
+	ActionDispensationApproved     = "DISPENSATION_APPROVED"
+	ActionDispensationRejected     = "DISPENSATION_REJECTED"
 	ActionPermissionLetterUploaded = "PERMISSION_LETTER_UPLOADED"
 	ActionAlphaWarningTriggered    = "ALPHA_WARNING_TRIGGERED"
 

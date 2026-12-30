@@ -214,8 +214,25 @@ func (r *StudentAttendanceRepository) UpsertStudentAttendanceFromLeave(rec *mode
 			updated_by = EXCLUDED.updated_by,
 			note = EXCLUDED.note,
 			updated_at = EXCLUDED.updated_at
-		WHERE EXCLUDED.status IN ('izin', 'sakit') OR student_attendances.status <> 'hadir'
+		WHERE student_attendances.status <> 'hadir'
 	`, rec.ScheduleID, rec.StudentID, rec.Status, rec.Source, rec.CreatedBy, rec.UpdatedBy, rec.Note, rec.UpdatedAt).Error
+}
+
+// UpsertStudentAttendanceFromDispensation mengisi absensi siswa menjadi dispensasi (F5.11).
+// Tidak menimpa status hadir, izin, atau sakit yang sudah tercatat.
+func (r *StudentAttendanceRepository) UpsertStudentAttendanceFromDispensation(rec *models.StudentAttendance) error {
+	return r.db.Exec(`
+		INSERT INTO student_attendances (schedule_id, student_id, class_id, academic_year_id, status, source, created_by, updated_by, note, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (schedule_id, student_id)
+		DO UPDATE SET
+			status = EXCLUDED.status,
+			source = EXCLUDED.source,
+			updated_by = EXCLUDED.updated_by,
+			note = EXCLUDED.note,
+			updated_at = EXCLUDED.updated_at
+		WHERE student_attendances.status IN ('alpha', 'dispensasi')
+	`, rec.ScheduleID, rec.StudentID, rec.ClassID, rec.AcademicYearID, rec.Status, rec.Source, rec.CreatedBy, rec.UpdatedBy, rec.Note, rec.UpdatedAt).Error
 }
 
 // UpdateAttendance memperbarui status/note absensi siswa dengan optimistic locking pada updated_at (F5.3).

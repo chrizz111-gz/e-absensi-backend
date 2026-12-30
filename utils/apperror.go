@@ -139,6 +139,10 @@ var (
 	ErrEvidenceFileInvalid         = NewAppError(http.StatusUnprocessableEntity, CodeEvidenceFileInvalid, "Format atau ukuran file bukti tidak valid (hanya JPG, PNG, WEBP, atau PDF maksimal 5 MB)")
 	ErrStudentOutOfScope           = NewAppError(http.StatusForbidden, CodeStudentOutOfScope, "Siswa berada di luar cakupan kelas Anda")
 	ErrPermissionLetterNotFound    = NewAppError(http.StatusNotFound, CodePermissionLetterNotFound, "Surat izin tidak ditemukan")
+	ErrDispensationNotFound        = NewAppError(http.StatusNotFound, CodeDispensationNotFound, "Pengajuan dispensasi tidak ditemukan")
+	ErrDispensationAlreadyActive   = NewAppError(http.StatusConflict, CodeDispensationAlreadyActive, "Siswa sudah memiliki pengajuan dispensasi aktif pada tanggal tersebut")
+	ErrDispensationAlreadyReviewed = NewAppError(http.StatusConflict, CodeDispensationAlreadyReviewed, "Pengajuan dispensasi sudah pernah diverifikasi Wali Kelas")
+	ErrDispensationDeadlinePassed  = NewAppError(http.StatusUnprocessableEntity, CodeDispensationDeadlinePassed, "Batas waktu pengajuan dispensasi untuk tanggal ini sudah lewat")
 
 	// Epic 6 - Teacher Attendance & QR
 	ErrQRCodeExpired                    = NewAppError(http.StatusBadRequest, CodeQRCodeExpired, "QR Code atau kode cadangan sudah kedaluwarsa, silakan generate ulang")

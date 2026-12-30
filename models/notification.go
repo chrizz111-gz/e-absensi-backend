@@ -12,6 +12,8 @@ const (
 	NotificationTypeActivityCancelled    = "ACTIVITY_CANCELLED"
 	NotificationTypeLeaveRequestApproved = "LEAVE_REQUEST_APPROVED"
 	NotificationTypeLeaveRequestRejected = "LEAVE_REQUEST_REJECTED"
+	NotificationTypeDispensationApproved = "DISPENSATION_APPROVED"
+	NotificationTypeDispensationRejected = "DISPENSATION_REJECTED"
 	NotificationTypeClassInvite          = "CLASS_INVITE"
 	NotificationTypeSiswaIntiAssigned    = "SISWA_INTI_ASSIGNED"
 	NotificationTypeSiswaIntiRevoked     = "SISWA_INTI_REVOKED"

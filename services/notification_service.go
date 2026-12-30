@@ -316,6 +316,44 @@ func (s *NotificationService) NotifyLeaveReviewed(leaveRequestID, studentUserID 
 	}})
 }
 
+// NotifyDispensationReviewed memicu notifikasi FP-11 (DISPENSATION_APPROVED / DISPENSATION_REJECTED).
+func (s *NotificationService) NotifyDispensationReviewed(dispensationID, studentUserID int64, dateStr, reason, decision, note string) {
+	if studentUserID <= 0 {
+		return
+	}
+	notifType := models.NotificationTypeDispensationApproved
+	title := "Pengajuan Dispensasi Disetujui"
+	msg := fmt.Sprintf("Pengajuan dispensasi Anda pada tanggal %s (%s) telah disetujui Wali Kelas.", dateStr, reason)
+	trigger := ActionDispensationApproved
+	key := fmt.Sprintf("dispensation_approved:%d", dispensationID)
+
+	if decision == models.DispensationStatusDitolak {
+		notifType = models.NotificationTypeDispensationRejected
+		title = "Pengajuan Dispensasi Ditolak"
+		msg = fmt.Sprintf("Pengajuan dispensasi Anda pada tanggal %s (%s) ditolak oleh Wali Kelas.", dateStr, reason)
+		if strings.TrimSpace(note) != "" {
+			msg += fmt.Sprintf(" Catatan: %s", strings.TrimSpace(note))
+		}
+		trigger = ActionDispensationRejected
+		key = fmt.Sprintf("dispensation_rejected:%d", dispensationID)
+	}
+	link := fmt.Sprintf("/dispensations/my?dispensation_id=%d", dispensationID)
+	s.DispatchBatchAsync(trigger, notifType, fmt.Sprintf("dispensation:%d", dispensationID), []NotificationDispatchItem{{
+		UserID:  studentUserID,
+		Title:   title,
+		Message: msg,
+		LinkURL: &link,
+		Metadata: map[string]interface{}{
+			"dispensation_id": dispensationID,
+			"date":            dateStr,
+			"reason":          reason,
+			"decision":        decision,
+			"note":            strings.TrimSpace(note),
+		},
+		IdempotencyKey: key,
+	}})
+}
+
 // NotifySchoolActivity memicu notifikasi F12.4 ke Siswa & Wali Kelas pada kelas peserta kegiatan.
 func (s *NotificationService) NotifySchoolActivity(activityID int64, dateStr, activityName string, classIDs []int64, cancelled bool) {
 	if len(classIDs) == 0 {

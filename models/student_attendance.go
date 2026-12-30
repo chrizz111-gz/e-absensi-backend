@@ -21,10 +21,12 @@ const (
 	AttendanceSourceManualGuru                  = "manual_guru"
 	AttendanceSourceFallbackWaliKelas           = "fallback_wali_kelas"
 	AttendanceSourceAutoFromLeaveRequest        = "auto_from_leave_request"
+	AttendanceSourceAutoFromDispensation        = "auto_from_dispensation"
 	AttendanceSourceManualEdit                  = "manual_edit"
 	StudentAttendanceSourceCeklisGuru           = "manual_guru"
 	StudentAttendanceSourceFallbackWaliKelas    = "fallback_wali_kelas"
 	StudentAttendanceSourceAutoFromLeaveRequest = "auto_from_leave_request"
+	StudentAttendanceSourceAutoFromDispensation = "auto_from_dispensation"
 	StudentAttendanceSourceManualEdit           = "manual_edit"
 )
 

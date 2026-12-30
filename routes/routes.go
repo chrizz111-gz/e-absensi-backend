@@ -99,6 +99,9 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 	studentAttendanceService.SetNotifier(notificationService)
 	teachingJournalService.SetNotifier(notificationService)
 
+	dispensationService := services.NewDispensationService(db, auditLogger, notificationService)
+	dispensationController := controllers.NewDispensationController(dispensationService)
+
 	homeroomService := services.NewHomeroomService(db, auditLogger)
 	homeroomService.SetNotifier(notificationService)
 	homeroomController := controllers.NewHomeroomController(homeroomService)
@@ -613,6 +616,31 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB) {
 					models.PermissionAttendanceView,
 				),
 				studentAttendanceController.ListPermissionLetters,
+			)
+		}
+
+		// Epic 5 FP-01: Pengajuan, Peninjauan, & Riwayat Dispensasi
+		dispensations := apiV1.Group("/dispensations")
+		{
+			dispensations.POST("",
+				middlewares.RequirePermission(db, models.PermissionDispensationSubmit),
+				dispensationController.Submit,
+			)
+			dispensations.GET("",
+				middlewares.RequirePermission(db, models.PermissionDispensationView),
+				dispensationController.List,
+			)
+			dispensations.GET("/:id",
+				middlewares.RequirePermission(db, models.PermissionDispensationView),
+				dispensationController.Get,
+			)
+			dispensations.PATCH("/:id/approve",
+				middlewares.RequirePermission(db, models.PermissionDispensationReview),
+				dispensationController.Approve,
+			)
+			dispensations.PATCH("/:id/reject",
+				middlewares.RequirePermission(db, models.PermissionDispensationReview),
+				dispensationController.Reject,
 			)
 		}
 
